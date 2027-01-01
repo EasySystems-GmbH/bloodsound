@@ -1,0 +1,299 @@
+/// Controls that move while the music plays, real rooms and groups of buses. They are noted in the piece and
+/// applied by `Mix.settle` once every bus has its sound.
+namespace bloodsound
+
+/// What `Mix.automate` can move.
+@derive(Copy)
+pub enum Knob {
+    /// Level in dB; `-60` and below is silence.
+    Gain
+    /// Cutoff in Hz: treble goes as it falls.
+    LowPass
+    /// Cutoff in Hz: bass goes as it rises.
+    HighPass
+    /// Share sent to an echo that repeats after this many milliseconds.
+    Echo(f32)
+    /// Share sent to a hall that rings for this many seconds.
+    Hall(f32)
+}
+
+/// A point a control passes. Between two points it moves evenly, for frequencies by ear.
+@derive(Copy)
+pub struct Turn {
+    pub at_ns: u64
+    pub to: f32
+}
+
+/// One control and its way.
+pub struct Motion {
+    pub knob: Knob
+    pub turns: Vec<Turn>
+}
+
+/// A recorded room: a file with the answer of a real place to a short bang.
+pub struct RoomOrder {
+    pub file: str
+    /// Loudness of the room against the dry sound, `0..1`.
+    pub level: f32
+}
+
+/// Buses that are mixed together and then treated as one.
+pub struct Group {
+    pub name: str
+    pub members: Vec<str>
+    pub options: BusOptions
+    pub motions: Vec<Motion> = []
+    pub room: Option<RoomOrder> = .None
+}
+
+priv fn Mix.bus_index(m: Mix, name: str) -> Option<u64> {
+    for i in 0..m.buses.len() { if m.buses[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn Mix.group_index(m: Mix, name: str) -> Option<u64> {
+    for i in 0..m.groups.len() { if m.groups[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The buses behind a name: itself, or all members of a group and its groups.
+fn Mix.behind(m: Mix, name: str) -> Vec<str> {
+    let .Some(g) = m.group_index(name) else { return [name.clone()] }
+    let out: Vec<str> = []
+    for k in 0..m.groups[g].members.len() { for n in m.behind(m.groups[g].members[k]) { out.push(n.clone()) } }
+    out
+}
+
+/// Moves a control of the named bus or group through `turns`. Call it after the bus is in the mix; several
+/// controls work in the order of the calls.
+pub fn Mix.automate(mut m: Mix, name: str, knob: Knob, move turns: Vec<Turn>) fails { Error } {
+    if turns.is_empty() { fail err(ErrorKind.Music, "'$name' needs at least one point to move to") }
+    for i in 1..turns.len() {
+        if turns[i].at_ns <= turns[i - 1].at_ns { fail err(ErrorKind.Music, "the control of '$name' must move forward in time") }
+    }
+    if knob is .LowPass || knob is .HighPass { for t in turns { if !(t.to >= 10.0) { fail err(ErrorKind.Music, "the filter of '$name' needs frequencies of at least 10 Hz") } } }
+    if m.bus_index(name) is .Some(i) { m.buses[i].motions.push(Motion { knob, turns: move turns }); return }
+    if m.group_index(name) is .Some(g) { m.groups[g].motions.push(Motion { knob, turns: move turns }); return }
+    fail err(ErrorKind.Music, "no bus or group '$name' to automate; insert it first")
+}
+
+/// Places the named bus or group in a recorded room. `file` is a WAV or FLAC impulse response, named from the
+/// root of the repository, for example `recordings/church.wav`.
+pub fn Mix.in_room(mut m: Mix, name: str, file: str, level: f32) fails { Error } {
+    let _ = portable(file)?
+    if m.bus_index(name) is .Some(i) { m.buses[i].room = .Some(RoomOrder { file: file.clone(), level }); return }
+    if m.group_index(name) is .Some(g) { m.groups[g].room = .Some(RoomOrder { file: file.clone(), level }); return }
+    fail err(ErrorKind.Music, "no bus or group '$name' to put in a room; insert it first")
+}
+
+/// Mixes the named buses or groups into one with its own options, for example one compressor and one hall for
+/// all strings. Members keep their own effects and their stereo position; in 5.1 the group has one place.
+pub fn Mix.group(mut m: Mix, name: str, members: [str], options: BusOptions) fails { Error } {
+    if m.bus_index(name).is_some() || m.group_index(name).is_some() { fail err(ErrorKind.Music, "the name '$name' is taken") }
+    for who in members {
+        if m.bus_index(who).is_none() && m.group_index(who).is_none() { fail err(ErrorKind.Music, "no bus or group '$who' for '$name'; insert it first") }
+        for g in m.groups { if g.members.contains(who) { fail err(ErrorKind.Music, "'$who' is already in '${g.name}'") } }
+    }
+    m.groups.push(Group { name: name.clone(), members: members.to_vec(), options })
+}
+
+/// A file a piece may name: inside the repository, so the piece works on every machine.
+fn portable(file: str) -> str fails { Error } {
+    if file.is_empty() || file.starts_with("/") || file.contains("..") || file.contains(":") || file.contains("\\") {
+        fail err(ErrorKind.Music, "'$file' must be a path inside the repository, such as recordings/voice.wav")
+    }
+    file.clone()
+}
+
+/// The value of a control at `ns`. `by_ear` moves in equal ratios.
+priv fn turned(turns: [Turn], ns: u64, by_ear: bool) -> f32 {
+    if ns <= turns[0].at_ns { return turns[0].to }
+    for i in 1..turns.len {
+        if ns >= turns[i].at_ns { continue }
+        let t = ((ns - turns[i - 1].at_ns).to_f64() / (turns[i].at_ns - turns[i - 1].at_ns).to_f64()).to_f32()
+        let from = turns[i - 1].to
+        return if by_ear { from * std.f32.pow(turns[i].to / from, t) } else { from + (turns[i].to - from) * t }
+    }
+    turns[turns.len - 1].to
+}
+
+priv const MOTION_HOP: u64 = 16
+
+/// Applies one moving control to a bus.
+fn Motion.apply(mo: Motion, mut b: audio.Buffer) {
+    let by_ear = mo.knob is .LowPass || mo.knob is .HighPass
+    let turns = mo.turns.view_of()
+    let (echo_ms, hall_s) = match mo.knob { .Echo(ms) => (ms, 1.0f32), .Hall(s) => (375.0f32, s), _ => (375.0f32, 1.0f32) }
+    let echo = audio.PingPongDelay.new(std.num.max(echo_ms, 1.0), 0.4)
+    let hall = audio.HouseholderFdnReverb.new(std.num.max(hall_s, 0.1), 14.0, 0.45)
+    let fl = audio.CytomicSvf.new(1_000.0, 0.707)
+    let fr = audio.CytomicSvf.new(1_000.0, 0.707)
+    let now: f32 = 0.0
+    let next: f32 = 0.0
+    for i in 0..b.frames() {
+        if i % MOTION_HOP == 0 {
+            now = if i == 0 { level_of(mo.knob, turned(turns, 0, by_ear)) } else { next }
+            next = level_of(mo.knob, turned(turns, audio.frame_to_ns(i + MOTION_HOP, audio.SR), by_ear))
+            if by_ear {
+                fl.set_params(std.num.clamp(now, 10.0, 20_000.0), 0.707)
+                fr.set_params(std.num.clamp(now, 10.0, 20_000.0), 0.707)
+                fl.flush_denorm()
+                fr.flush_denorm()
+            }
+        }
+        let v = now + (next - now) * (i % MOTION_HOP).to_f32() / MOTION_HOP.to_f32()
+        let l = b.samples[i * 2]
+        let r = b.samples[i * 2 + 1]
+        let (x, y) = match mo.knob {
+            .Gain => (l * v, r * v)
+            .LowPass => if now >= 19_900.0 { let _ = fl.step(audio.SvfMode.LowPass, l); let _ = fr.step(audio.SvfMode.LowPass, r); (l, r) } else { (fl.step(audio.SvfMode.LowPass, l), fr.step(audio.SvfMode.LowPass, r)) }
+            .HighPass => (fl.step(audio.SvfMode.HighPass, l), fr.step(audio.SvfMode.HighPass, r))
+            .Echo(_) => { let (p, q) = echo.step(l * v, r * v); (l + p, r + q) }
+            .Hall(_) => { let (p, q) = hall.step(l * v, r * v, (i & 63) == 0); (l + p, r + q) }
+        }
+        b.samples[i * 2] = x
+        b.samples[i * 2 + 1] = y
+    }
+}
+
+priv fn level_of(knob: Knob, v: f32) -> f32 {
+    match knob {
+        .Gain => if v <= -60.0 { 0.0 } else { audio.db_to_lin(v) }
+        .LowPass => v
+        .HighPass => v
+        _ => std.num.clamp(v, 0.0, 1.0)
+    }
+}
+
+/// Adds the answer of a room to a bus. The response is brought to one loudness, so `level` means the same in
+/// every room, and starts at its first sound.
+fn add_room(mut b: audio.Buffer, answer: audio.Buffer, level: f32) {
+    let peak: f32 = 0.0
+    for x in answer.samples { peak = std.num.max(peak, x.abs()) }
+    if !(peak > 0.0) { return }
+    let first: u64 = 0
+    while first < answer.frames() && std.num.max(answer.samples[first * 2].abs(), answer.samples[first * 2 + 1].abs()) < peak * 0.05 { first += 1 }
+    let count = std.num.min(answer.frames() - first, 480_000)
+    let energy: f64 = 0.0
+    for i in first * 2..(first + count) * 2 { energy += answer.samples[i].to_f64() * answer.samples[i].to_f64() }
+    let g = std.f64.sqrt(2.0 / energy).to_f32() * level
+    let il: Vec<f32> = []
+    let ir: Vec<f32> = []
+    for i in first..first + count { il.push(answer.samples[i * 2] * g); ir.push(answer.samples[i * 2 + 1] * g) }
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    for i in 0..b.frames() { l.push(b.samples[i * 2]); r.push(b.samples[i * 2 + 1]) }
+    let room = audio.StereoConvolver.from_stereo(il.view_of(), ir.view_of(), audio.CONVOLVER_DEFAULT_BLOCK)
+    let wet = room.process_buffer(l.view_of(), r.view_of(), false)
+    for i in 0..b.samples.len() { b.samples[i] += wet.samples[i] }
+}
+
+/// Files of all rooms, each once.
+pub fn Mix.room_files(m: Mix) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in m.buses { if b.room is .Some(r) { if !out.contains(r.file) { out.push(r.file.clone()) } } }
+    for g in m.groups { if g.room is .Some(r) { if !out.contains(r.file) { out.push(r.file.clone()) } } }
+    out
+}
+
+priv fn finish_bus(mut b: audio.Buffer, motions: [Motion], room: Option<RoomOrder>, files: [str], rooms: [audio.Buffer]) {
+    for k in 0..motions.len { motions[k].apply(mut b) }
+    if room is .Some(r) { for k in 0..files.len { if files[k] == r.file { add_room(mut b, rooms[k], r.level) } } }
+}
+
+/// Applies moving controls and rooms, then mixes the groups. `rooms` holds the responses of `room_files`.
+/// The host calls it once, when every bus has its sound.
+pub fn Mix.settle(mut m: Mix, rooms: [audio.Buffer]) {
+    let files = m.room_files()
+    for i in 0..m.buses.len() {
+        let motions = std.mem.take(mut m.buses[i].motions)
+        let room = std.mem.take(mut m.buses[i].room)
+        if motions.is_empty() && room.is_none() { continue }
+        finish_bus(mut m.buses[i].audio, motions.view_of(), room, files.view_of(), rooms)
+    }
+    let groups = std.mem.take(mut m.groups)
+    for g in groups { m.gather(g, files.view_of(), rooms) }
+}
+
+/// Replaces the members of a group by their sum.
+priv fn Mix.gather(mut m: Mix, g: Group, files: [str], rooms: [audio.Buffer]) {
+    let sum = audio.Buffer.silent(audio.SR, audio.ns_to_frame(m.render_ns(), audio.SR))
+    let notes: Vec<Note> = []
+    let struck = false
+    let ambience = g.options.fx.reverb_mix
+    let found = false
+    for b in m.buses {
+        if !g.members.contains(b.name) { continue }
+        found = true
+        let heard = b.heard()
+        for i in 0..std.num.min(sum.samples.len(), heard.samples.len()) { sum.samples[i] += heard.samples[i] }
+        for n in b.notes { notes.push(n) }
+        struck = struck || b.struck
+        ambience = std.num.max(ambience, b.ambience)
+    }
+    // Every member may have been muted.
+    if !found { return }
+    notes.sort_by { (a: Note, b: Note) -> Ordering => a.at_ns.cmp(b.at_ns) }
+    let done = m.processed(move sum, g.options)
+    finish_bus(mut done, g.motions.view_of(), g.room.clone(), files, rooms)
+    m.buses.retain { (b: Bus) -> bool => !g.members.contains(b.name) }
+    m.buses.push(Bus { name: g.name.clone(), audio: move done, notes, struck, ambience, pan: g.options.pan, place: g.options.place })
+}
+
+test "moves: gain, filter and echo follow their points" {
+    let m = Mix.new(2_000_000_000)
+    m.insert("a", test_sine(4_000.0, 0.1, 96_000), BusOptions {})
+    m.automate("a", Knob.Gain, [Turn { at_ns: 0, to: -60.0 }, Turn { at_ns: 1_000_000_000, to: 0.0 }])?
+    m.insert("b", test_sine(4_000.0, 0.1, 96_000), BusOptions {})
+    m.automate("b", Knob.LowPass, [Turn { at_ns: 500_000_000, to: 20_000.0 }, Turn { at_ns: 1_500_000_000, to: 200.0 }])?
+    let hit = audio.Buffer.silent(audio.SR, 96_000)
+    for i in 0..100 { hit.samples[i] = 0.5 }
+    m.insert("c", move hit, BusOptions {})
+    m.automate("c", Knob.Echo(500.0), [Turn { at_ns: 0, to: 0.5 }])?
+    m.settle([])
+    let full = test_level(test_sine(4_000.0, 0.1, 96_000), 48_000, 96_000)
+    assert test_level(m.buses[0].audio, 0, 48) < -80.0
+    assert (test_level(m.buses[0].audio, 23_900, 24_100) - full + 30.0).abs() < 0.5
+    assert (test_level(m.buses[0].audio, 50_000, 90_000) - full).abs() < 0.1
+    assert (test_level(m.buses[1].audio, 1_000, 20_000) - full).abs() < 0.1 && test_level(m.buses[1].audio, 80_000, 90_000) < full - 45.0
+    assert test_level(m.buses[2].audio, 23_900, 24_300) > test_level(m.buses[2].audio, 12_000, 12_400) + 40.0
+    assert (try m.automate("a", Knob.Gain, [Turn { at_ns: 5, to: 0.0 }, Turn { at_ns: 5, to: 1.0 }])) is .Err(_)
+    assert (try m.automate("x", Knob.Gain, [Turn { at_ns: 5, to: 0.0 }])) is .Err(_)
+}
+
+test "moves: a group is the sum of its members, and can be soloed by name" {
+    let m = Mix.new(1_000_000_000)
+    for name in ["a", "b", "c"] { m.insert(name, test_sine(440.0, 0.1, 48_000), BusOptions {}) }
+    m.group("pair", ["a", "b"], BusOptions { gain_db: -6.0206 })?
+    assert (try m.group("more", ["a"], BusOptions {})) is .Err(_)
+    assert (try m.group("none", ["z"], BusOptions {})) is .Err(_)
+    m.group("all", ["pair", "c"], BusOptions {})?
+    m.select(["pair"], true)?
+    assert m.buses.len() == 2
+    m.settle([])
+    assert m.buses.len() == 1 && m.buses[0].name == "all"
+    assert (test_level(m.buses[0].audio, 0, 48_000) - test_level(test_sine(440.0, 0.1, 48_000), 0, 48_000)).abs() < 0.01
+}
+
+test "moves: a room answers at its level, whatever the level of its file" {
+    for loud in [0.01f32, 1.0f32] {
+        let m = Mix.new(1_000_000_000)
+        let hit = audio.Buffer.silent(audio.SR, 48_000)
+        hit.samples[0] = 0.5
+        hit.samples[1] = 0.5
+        m.insert("hit", move hit, BusOptions {})
+        m.in_room("hit", "recordings/room.wav", 0.5)?
+        let answer = audio.Buffer.silent(audio.SR, 10_000)
+        // Silence before the first sound is left out.
+        answer.samples[2_000] = loud
+        answer.samples[2_001] = loud
+        answer.samples[6_000] = -loud
+        answer.samples[6_001] = -loud
+        m.settle([move answer])
+        let s = m.buses[0].audio.samples.view_of()
+        assert (s[0] - (0.5 + 0.5 * 0.5 * 0.7071)).abs() < 0.001 && (s[4_000] + 0.5 * 0.5 * 0.7071).abs() < 0.001
+    }
+    let m = Mix.new(1_000_000)
+    m.insert("a", audio.Buffer.silent(audio.SR, 48), BusOptions {})
+    for bad in ["/etc/x.wav", "../x.wav", "C:x.wav", ""] { assert (try m.in_room("a", bad, 0.5)) is .Err(_) }
+}

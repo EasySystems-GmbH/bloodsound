@@ -36,6 +36,11 @@ pub struct Bus {
     pub recording: Option<Recording> = .None
     /// Set while the bus waits for the host to compute its synthesizer.
     pub synth: Option<SynthOrder> = .None
+    /// Controls that move, and the recorded room, until `Mix.settle` applies them.
+    pub motions: Vec<Motion> = []
+    pub room: Option<RoomOrder> = .None
+    /// Set while the bus waits for the host to load and edit its own recordings.
+    pub takes: Option<TakeOrder> = .None
 }
 
 /// A synthesizer the host computes together with others.
@@ -59,6 +64,7 @@ pub struct Mix {
     /// Extra ring-out rendered past `dur_ns` and folded onto the head of a loop.
     pub tail_ns: u64
     pub buses: Vec<Bus>
+    pub groups: Vec<Group> = []
     priv ducks: Vec<u64>
 }
 
@@ -157,10 +163,11 @@ pub fn Mix.seat(mut m: Mix, index: u64, move played: audio.Buffer) {
     m.buses[index].audio = move played
     m.buses[index].recording = .None
     m.buses[index].synth = .None
+    m.buses[index].takes = .None
 }
 
 /// Fits a source to the render length and applies the bus options.
-priv fn Mix.processed(m: Mix, move buf: audio.Buffer, options: BusOptions) -> audio.Buffer {
+fn Mix.processed(m: Mix, move buf: audio.Buffer, options: BusOptions) -> audio.Buffer {
     let frames = audio.ns_to_frame(m.render_ns(), audio.SR)
     let b = move buf
     b.samples.truncate(frames * 2)
@@ -203,19 +210,21 @@ priv fn duck(mut b: audio.Buffer, hits_ns: [u64], options: BusOptions) {
     }
 }
 
-/// Keeps only the named buses (`only`), or drops them.
+/// Keeps only the named buses and groups (`only`), or drops them.
 pub fn Mix.select(mut m: Mix, names: [str], only: bool) fails { Error } {
+    let wanted: Vec<str> = []
     for name in names {
-        let found = for b in m.buses { if b.name == name { break true } } else { false }
+        for n in m.behind(name) { wanted.push(n.clone()) }
+        let found = for b in m.buses { if b.name == name { break true } } else { m.behind(name).len() != 1 || m.behind(name)[0] != name }
         if !found {
             let known: Vec<str> = []
+            for g in m.groups { known.push(g.name.clone()) }
             for b in m.buses { known.push(b.name.clone()) }
             fail err(ErrorKind.Music, "no bus '$name'; this piece has: ${std.text.join(known, ", ")}")
         }
     }
     m.buses.retain { (b: Bus) -> bool =>
-        let named = for name in names { if b.name == name { break true } } else { false }
-        named == only
+        wanted.contains(b.name) == only
     }
 }
 

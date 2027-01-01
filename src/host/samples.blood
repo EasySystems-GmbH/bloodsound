@@ -37,6 +37,39 @@ pub fn perform_orders(mut m: Mix) needs { std.sys.Fs, std.sys.Env, std.tasks.Tas
         for buf in move played { m.seat(now[k], move buf); k += 1 }
         done += now.len()
     }
+    perform_takes(mut m)?
+    let rooms: Vec<audio.Buffer> = []
+    for file in m.room_files() { rooms.push(read_own(file)?) }
+    m.settle(rooms.view_of())
+}
+
+/// Loads, edits and places the piece's own recordings. Each file is read once.
+priv fn perform_takes(mut m: Mix) needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { Error } {
+    let files: Vec<str> = []
+    let sources: Vec<audio.Buffer> = []
+    for i in 0..m.buses.len() {
+        let .Some(order) = m.buses[i].takes.clone() else { continue }
+        let from: Vec<u64> = []
+        for t in order.takes {
+            let known = files.len()
+            for k in 0..files.len() { if files[k] == t.file { known = k } }
+            if known == files.len() { sources.push(read_own(t.file)?); files.push(t.file.clone()) }
+            from.push(known)
+        }
+        let tried: Vec<Result<audio.Buffer, Error>> = std.tasks.for_n_bounded(order.takes.len(), THREADS) { k => try order.takes[k].edit(sources[from[k]]) }
+        let edited: Vec<audio.Buffer> = []
+        for r in move tried { match r { .Ok(b) => edited.push(move b), .Err(e) => fail e } }
+        m.seat(i, m.assemble(i, edited.view_of()))
+    }
+}
+
+/// Reads a file of the piece's own, named from the root of the repository.
+priv fn read_own(file: str) -> audio.Buffer needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let path = "${std.sys.Env.var("BLOODSOUND_HOME") ?? "."}/$file"
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
+        fail err(ErrorKind.Missing, "the recording '$file' is missing; ./scripts/bloodsound add <audio file> puts one into recordings/")
+    }
+    read_audio(path)?
 }
 
 /// Loads what `notes` need from `map`.
