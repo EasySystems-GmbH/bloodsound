@@ -1,0 +1,12 @@
+/// Tests of low_end.blood.
+namespace bloodsound
+
+test "low end: a bass note lands in the lowest octave and a hit makes room for itself" {
+    let note = Note { at_ns: 0, dur_ns: 900_000_000, midi: 45.0, vel: 0.8 }
+    let plain = LowEnd {}.play([note], 1_000_000_000, 1)
+    assert test_partial(plain, 55.0) > test_partial(plain, 220.0) + 30.0
+    let hit = Note { at_ns: 500_000_000, dur_ns: 60_000_000, midi: Drum.Kick.midi().to_f32(), vel: 0.9 }
+    let both = LowEnd { kicks: [hit] }.play([note], 1_000_000_000, 1)
+    assert test_level(both, 24_000, 28_000) > test_level(plain, 24_000, 28_000)
+    assert both.samples[20_000] == plain.samples[20_000]
+}

@@ -1,0 +1,28 @@
+/// Tests of takes.blood.
+namespace bloodsound
+
+test "takes: cut, place and fade" {
+    let m = Mix.new(2_000_000_000)
+    m.play_takes("v", [Take { file: "recordings/v.wav", at_ns: 1_000_000_000, from_s: 0.25, to_s: 0.75, fade_in_ms: 100.0 }], BusOptions {})?
+    let .Some(order) = m.buses[0].takes.clone() else { assert false; return }
+    let edited = order.takes[0].edit(test_sine(440.0, 0.1, 48_000))?
+    assert edited.frames() == 24_000
+    let out = m.assemble(0, [move edited])
+    let full = test_level(test_sine(440.0, 0.1, 48_000), 0, 48_000)
+    assert test_level(out, 0, 47_990) < -90.0 && test_level(out, 73_000, 95_000) < -90.0
+    assert (test_level(out, 56_000, 70_000) - full).abs() < 0.1 && test_level(out, 48_000, 49_000) < full - 15.0
+    for bad in [Take { file: "/x.wav" }, Take { file: "a.wav", from_s: 2.0, to_s: 1.0 }, Take { file: "a.wav", stretch: 9.0 }, Take { file: "a.wav", throat: 3.0 }] {
+        assert (try m.play_takes("bad", [bad.clone()], BusOptions {})) is .Err(_)
+    }
+    assert (try Take { file: "a.wav", from_s: 3.0 }.edit(test_sine(440.0, 0.1, 48_000))) is .Err(_)
+}
+
+test "takes: music keeps its pitch when stretched and its length when shifted" {
+    let tone = test_sine(440.0, 0.1, 48_000)
+    let long = Take { file: "a.wav", lasts_ns: 1_500_000_000 }.edit(tone)?
+    assert long.frames() == 72_000
+    assert test_partial(long, 440.0) > test_partial(long, 440.0 / 1.5) + 40.0
+    let high = Take { file: "a.wav", shift: 7.0 }.edit(tone)?
+    assert high.frames() == 48_000
+    assert test_partial(high, 440.0 * std.f64.exp2(7.0 / 12.0)) > test_partial(high, 440.0) + 30.0
+}

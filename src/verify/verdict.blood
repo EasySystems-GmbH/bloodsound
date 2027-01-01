@@ -285,7 +285,7 @@ pub fn Verdict.to_json(v: Verdict) -> str {
     })
 }
 
-/// Clicks in the master. With recorded drums in the mix, the other buses are measured on their own at
+/// Clicks in the master. With drums in the mix, the other buses are measured on their own at
 /// the level they have in the master.
 priv fn click_count(piece: Piece, master: audio.Buffer, all: u64) -> u64 {
     let calm = piece.mix.clone()
@@ -304,7 +304,7 @@ priv fn mean_square(b: audio.Buffer) -> f32 {
     (sum / std.num.max(b.samples.len(), 1).to_f64()).to_f32()
 }
 
-test "verdict: a step is a click, unless it is in the recorded drums" {
+test "verdict: a step is a click, unless it is in the drums" {
     for struck in [false, true] {
         let p = tone_piece(440.0, 4, PieceKind.Song)
         let hit = audio.Buffer.silent(audio.SR, 192_000)

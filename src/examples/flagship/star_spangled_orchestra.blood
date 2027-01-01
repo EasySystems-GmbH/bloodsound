@@ -96,7 +96,7 @@ impl bloodsound.Composer for Anthem {
         band.seat(mut mix, "trumpet", trumpet, bloodsound.trumpet_map(), -2.0, 0.10)
         band.seat(mut mix, "trombones", trombones, bloodsound.trombone_map(), -5.0, 0.25)
         band.seat(mut mix, "timpani", timpani, bloodsound.timpani_map(), 11.0, -0.08)
-        bloodsound.Piece { title: "The Star-Spangled Banner (orchestra)", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+        bloodsound.Piece { title: "The Star-Spangled Banner (orchestra)", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }
 

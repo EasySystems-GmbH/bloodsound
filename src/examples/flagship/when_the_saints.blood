@@ -88,7 +88,9 @@ impl bloodsound.Composer for Saints {
             mix.play("bass", bass.notes.view_of(), bloodsound.PluckedString { damping: 0.42, bright: 0.30, pick_pos: 0.40 }, bloodsound.BusOptions { gain_db: -2.5, ..on_bass })
             mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -7.0 + c.drums.to_f32(), ..on_drums })
         }
-        bloodsound.Piece { title: "When the Saints", form, mix, target: bloodsound.Target { lufs: -16.0 } }
+        // The floor a close microphone would catch from bass and bass drum.
+        mix.play("low end", bass.notes.view_of(), bloodsound.LowEnd { kicks: kit.hits(bloodsound.Drum.Kick) }, bloodsound.BusOptions { gain_db: -8.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
+        bloodsound.Piece { title: "When the Saints", form, mix, target: bloodsound.Target { lufs: -14.0 } }
     }
 }
 

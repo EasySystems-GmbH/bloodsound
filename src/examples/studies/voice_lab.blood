@@ -1,0 +1,54 @@
+/// One recorded voice, cut, tuned, higher, with a smaller and a bigger throat, slower, amplified, as a chord and in a real room.
+namespace bloodsound.voice_lab
+
+priv struct VoiceLab { sound: str, room: f64 }
+
+/// The pack's singer on D3, and the sections that change him.
+priv const SINGER: str = "assets/instruments/voice/Samples/vowel_sustain/a/vowel_a_d3.wav"
+/// A stick on the rim of the snare, heard from above: a click and the answer of the room around it.
+priv const DRUM_ROOM: str = "assets/instruments/virtuosity/Samples/oh/snare/oh_snare_crossstick_vl16.flac"
+priv const STEP_NS: u64 = 3_000_000_000
+
+impl bloodsound.Composer for VoiceLab {
+    fn bind(mut p: bloodsound.PieceParams) -> VoiceLab fails { bloodsound.Error } {
+        VoiceLab {
+            sound: bloodsound.sound_param(mut p)?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.18, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: VoiceLab) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(80.0, 4u32)
+        for name in ["As recorded", "Tuned to E", "A fifth up", "Small throat", "Big throat", "Half speed", "Amplifier", "Chord", "Drum room"] { let _ = form.push(name, 1u32) }
+        let mix = bloodsound.Mix.new(form.duration_ns() + 500_000_000)
+        let voice = bloodsound.Material.Voice
+        let hall = bloodsound.Fx { high_pass_hz: .Some(80.0), deess_db: 4.0, reverb_mix: c.room.to_f32(), reverb_s: 1.6 }
+        if c.sound == "recorded" {
+            let base = bloodsound.Take { file: SINGER, from_s: 0.1, to_s: 2.8, fade_in_ms: 30.0, fade_out_ms: 250.0, material: voice }
+            mix.play_takes("voice", [
+                base.clone()
+                bloodsound.Take { at_ns: STEP_NS, tuning: .Some(bloodsound.Tuning.to_notes("E")?), ..base.clone() }
+                bloodsound.Take { at_ns: 2 * STEP_NS, shift: 7.0, ..base.clone() }
+                bloodsound.Take { at_ns: 3 * STEP_NS, throat: 4.0, ..base.clone() }
+                bloodsound.Take { at_ns: 4 * STEP_NS, throat: -4.0, ..base.clone() }
+                bloodsound.Take { at_ns: 5 * STEP_NS, to_s: 1.45, stretch: 2.0, ..base.clone() }
+            ], bloodsound.BusOptions { fx: bloodsound.Fx { compressor: .Some(bloodsound.Compressor { threshold_db: -28.0, makeup_db: 6.0 }), ..hall } })?
+            mix.play_takes("amplified", [bloodsound.Take { at_ns: 6 * STEP_NS, ..base.clone() }], bloodsound.BusOptions { fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { gain: 0.55 }), ..hall } })?
+            let chord: Vec<bloodsound.Take> = []
+            for step in [0.0f32, 4.0f32, 7.0f32, 12.0f32] { chord.push(bloodsound.Take { at_ns: 7 * STEP_NS, shift: step, gain_db: -5.0, ..base.clone() }) }
+            mix.play_takes("chord", move chord, bloodsound.BusOptions { fx: bloodsound.Fx { chorus: 0.4, ..hall } })?
+            mix.play_takes("roomed", [bloodsound.Take { at_ns: 8 * STEP_NS, ..base.clone() }], bloodsound.BusOptions { fx: bloodsound.Fx { high_pass_hz: .Some(80.0) } })?
+            mix.in_room("roomed", DRUM_ROOM, 0.5)?
+        } else {
+            let part = bloodsound.Part.new()
+            part.write(form, 1u32, "mf D3:h. r:q | E3:h. r:q | A3:h. r:q | D3:h. r:q | D3:h. r:q | D3:h. r:q | D3:h. r:q | [D3 F#3 A3 D4]:h. r:q | D3:h. r:q |")?
+            mix.play("voice", part.notes.view_of(), bloodsound.Choir { attack_ms: 60.0 }, bloodsound.BusOptions { fx: hall })
+        }
+        mix.automate("voice", bloodsound.Knob.Echo(375.0), [bloodsound.Turn { at_ns: 2 * STEP_NS, to: 0.0 }, bloodsound.Turn { at_ns: 3 * STEP_NS, to: 0.25 }, bloodsound.Turn { at_ns: 3 * STEP_NS + 200_000_000, to: 0.0 }])?
+        bloodsound.Piece { title: "Voice lab", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<VoiceLab>(std.os.args()) }
+}

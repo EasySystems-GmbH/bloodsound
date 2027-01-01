@@ -1,0 +1,57 @@
+/// Tests of voice_tools.blood.
+namespace bloodsound
+
+/// A sung "ah" at `hz`, for tests: pulses through two resonances.
+priv fn test_voice(hz: f64, frames: u64) -> audio.Buffer {
+    let b = audio.Buffer.silent(audio.SR, frames)
+    let t: f64 = 0.0
+    while t < frames.to_f64() { b.samples[t.to_u64() * 2] = 0.5; b.samples[t.to_u64() * 2 + 1] = 0.5; t += audio.SR_F64 / hz }
+    for (f, q) in [(700.0f64, 3.0f64), (700.0f64, 1.0f64)] { let r = Band.new(.LowPass, f, 0.0, q); r.run(mut b) }
+    b
+}
+
+priv fn test_pitch(b: audio.Buffer) -> f64 {
+    let x: Vec<f32> = []
+    for i in 0..b.frames() { x.push(b.samples[i * 2]) }
+    let p = follow_pitch(x.view_of())
+    p[p.len() / 2]
+}
+
+test "voice tools: pitch, length and throat change on their own" {
+    let v = test_voice(150.0, 48_000)
+    assert (test_pitch(v) - 150.0).abs() < 1.0
+    let up = resing(v, 4.0, 0.0, 1.0, .None)
+    assert up.frames() == 48_000 && (test_pitch(up) / 150.0 - std.f64.exp2(4.0 / 12.0)).abs() < 0.01
+    let slow = resing(v, 0.0, 0.0, 1.5, .None)
+    assert slow.frames() == 72_000 && (test_pitch(slow) - 150.0).abs() < 1.5
+    // The resonance stays at 700 Hz when the pitch moves, and moves when the throat does.
+    let small = resing(v, 0.0, 6.0, 1.0, .None)
+    assert (test_pitch(small) - 150.0).abs() < 1.5
+    assert test_partial(small, 1_050.0) - test_partial(small, 600.0) > test_partial(v, 1_050.0) - test_partial(v, 600.0) + 8.0
+}
+
+test "voice tools: tuning pulls a flat note up, and only to allowed notes" {
+    // 40 cents below A3.
+    let flat = test_voice(215.0, 48_000)
+    let tuned = resing(flat, 0.0, 0.0, 1.0, .Some(Tuning {}))
+    assert (1200.0 * std.f64.log2(test_pitch(tuned) / 220.0)).abs() < 6.0
+    let to_b = resing(flat, 0.0, 0.0, 1.0, .Some(Tuning.to_notes("B")?))
+    assert (1200.0 * std.f64.log2(test_pitch(to_b) / 246.94)).abs() < 8.0
+    assert (try Tuning.to_notes("H")) is .Err(_)
+    assert (try Tuning.to_notes(" ")) is .Err(_)
+}
+
+test "voice tools: noise goes in the pauses, the voice stays, and music without a pause is left alone" {
+    let b = test_voice(150.0, 96_000)
+    for i in 30_000..66_000 { b.samples[i * 2] = 0.0; b.samples[i * 2 + 1] = 0.0 }
+    let clean = b.clone()
+    let rng: u64 = 5
+    for i in 0..b.samples.len() { b.samples[i] += audio.rng_bipolar(mut rng) * 0.002 }
+    let noisy = test_level(b, 36_000, 60_000)
+    remove_noise(mut b, 18.0)
+    assert test_level(b, 36_000, 60_000) < noisy - 14.0
+    assert (test_level(b, 5_000, 25_000) - test_level(clean, 5_000, 25_000)).abs() < 0.3
+    let steady = test_sine(300.0, 0.1, 96_000)
+    remove_noise(mut steady, 18.0)
+    assert steady.samples == test_sine(300.0, 0.1, 96_000).samples
+}

@@ -34,6 +34,7 @@ usage: bloodsound <command>
   compare <A.wav> <B.wav>    the same for two files
   inspect <file>             measure any WAV or FLAC, e.g. a reference track
   new <name>                 start a piece from the template
+  add <audio file> [NAME]    bring a recording of your own, in any format ffmpeg reads, into recordings/
   import <file> <name>       turn a MIDI, MusicXML or .mxl file into the source of a new piece
   check [--all]              type-check, lint, test and verify every piece that changed, or all
   test | lint | dag          one of those on its own
@@ -168,7 +169,9 @@ tests() { need_toolchain; (cd "$ROOT" && "$BLOOD" test src && "$BLOOD" test tool
 # What a verdict depends on: the piece's program, bit for bit, and the installed recordings. Builds are
 # reproducible, so an edit that does not reach a piece leaves its fingerprint alone.
 fingerprint() {
-  { git hash-object "$ROOT/target/$1"; cat "$ROOT"/assets/instruments/*/.commit 2>/dev/null || true; } | git hash-object --stdin
+  { git hash-object "$ROOT/target/$1"; cat "$ROOT"/assets/instruments/*/.commit 2>/dev/null || true
+    # Own recordings are hashed as they are; there are few of them.
+    if [[ -d "$ROOT/recordings" ]]; then find "$ROOT/recordings" -type f | LC_ALL=C sort | git hash-object --stdin-paths; fi; } | git hash-object --stdin
 }
 
 # Verifies a piece unless the same fingerprint was CLEAN before. Only clean results are kept.
@@ -253,6 +256,20 @@ import_piece() {
   echo "$to"
 }
 
+# add_recording FILE [NAME]: kept out of Git, as 48 kHz WAV.
+add_recording() {
+  local from name
+  from="$(absolute "$1")"
+  [[ -f "$from" ]] || die "no file '$1'"
+  name="${2:-$(basename "${1%.*}" | tr '[:upper:] -' '[:lower:]__' | tr -cd 'a-z0-9_')}"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9_]*$ ]] || die "give the recording a lower_snake_case name: add <file> <name>"
+  [[ ! -e "$ROOT/recordings/$name.wav" ]] || die "recordings/$name.wav already exists; choose another name"
+  command -v ffmpeg >/dev/null || die "add needs ffmpeg; or copy a WAV or FLAC file into recordings/ yourself"
+  mkdir -p "$ROOT/recordings"
+  ffmpeg -v error -i "$from" -map 0:a:0 -map_metadata -1 -ac 2 -ar 48000 -c:a pcm_s24le "$ROOT/recordings/$name.wav"
+  echo "recordings/$name.wav"
+}
+
 command="${1:-help}"; [[ $# -gt 0 ]] && shift
 case "$command" in
   samples) exec "$ROOT/scripts/install-samples.sh" "$@" ;;
@@ -268,6 +285,7 @@ case "$command" in
     "$ROOT/target/inspect" "$@" ;;
   compare) [[ $# -gt 1 ]] || die "compare needs a piece and --vs, or two files"; compare "$@" ;;
   new) [[ $# == 1 ]] || die "new needs one name"; new_piece "$1" ;;
+  add) [[ $# == 1 || $# == 2 ]] || die "add needs an audio file"; add_recording "$@" ;;
   import) [[ $# == 2 ]] || die "import needs a file and a name"; import_piece "$@" ;;
   verify|notes|params)
     [[ $# -gt 0 ]] || die "$command needs a piece"

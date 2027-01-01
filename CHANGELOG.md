@@ -9,6 +9,11 @@
 - `compare` puts two versions at the same loudness and names the differences
 - The recorded piano has key, damper and pedal noises and open strings that ring along; `*half` and `*up` in the notation. Piano pieces sound slightly different from 0.1.1
 - Women's choir, and both choirs on five vowels
+- Own recordings: `add`, `play_takes`, cutting, fades, noise reduction, pitch correction, pitch, length and throat
+- Equalizer, compressor, de-esser, guitar amplifier, lo-fi, phaser and flanger on every bus
+- Masters come closer to released music: tonal balance, rounded peaks and a `LowEnd` under bass and drums. Every piece sounds different from before, and most are louder
+- `automate` moves level, filters, echo and hall over time; `group` mixes buses together; `in_room` adds a real room
+- New pieces: House of the Rising Sun as rock, Night Drive, Loose Gravel, Voice Lab and Vowels
 - A `starter` pack with a recorded piano in 190 MB
 - Windows, in Git Bash
 - `Part.pedal_ns` is now `Part.pedal`, and the instruments take the same marks

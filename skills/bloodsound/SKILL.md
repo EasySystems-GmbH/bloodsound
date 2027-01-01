@@ -70,6 +70,57 @@ Set time signatures, ramps and holds **before** writing parts: notes take their 
 | Sound effects | `mix.track()`, then `tap`, `chime`, `sweep`, and `mix.insert_track` |
 | Your own | Implement `Instrument`; see [references/instruments.md](references/instruments.md) |
 
+## Effects and mixing
+
+Every bus takes `BusOptions { fx: Fx { ... } }`. The order is fixed, whatever order you write them in:
+
+| Field | Use |
+|---|---|
+| `high_pass_hz` `low_pass_hz` | Cut rumble or treble |
+| `equalizer: Equalizer { low_db, body_db, presence_db, air_db }` | Four bands, each with its `_hz`. Cut before you boost |
+| `deess_db` | Hissing consonants; `6` for a voice |
+| `compressor: .Some(Compressor { threshold_db, ratio, attack_ms, release_ms, makeup_db, mix })` | Evens out loud and quiet |
+| `drive` | Warm tape |
+| `amp: .Some(Amp { gain, tone, speaker })` | Guitar amplifier, from barely dirty to a wall. Keeps the loudness |
+| `lofi` `chorus` `phaser` `flanger` with `sweep_hz` | Character, `0..1` |
+| `delay_ms` `delay_mix`, `reverb_mix` `reverb_s` | Echo and hall |
+
+After the buses are in the mix:
+
+```blood
+mix.automate("pad", Knob.LowPass, [Turn { at_ns: 0, to: 300.0 }, Turn { at_ns: form.start_ns(chorus), to: 16_000.0 }])?
+mix.group("strings", ["violins", "cellos"], BusOptions { fx: Fx { compressor: .Some(Compressor {}) } })?
+mix.in_room("strings", "recordings/church.wav", 0.3)?   // an impulse response of your own
+```
+
+Knobs are `Gain` (dB), `LowPass`, `HighPass` (Hz), `Echo(ms)` and `Hall(seconds)` (share, `0..1`). Groups can hold groups, and `--only` takes their names.
+
+## Why a mix sounds flat
+
+Recorded basses and drum overheads hold almost nothing below 60 Hz. For rock, pop and anything with a band, put a floor under them:
+
+```blood
+mix.play("low end", bass.notes.view_of(), LowEnd { kicks: kit.hits(Drum.Kick) }, BusOptions { place: .Some(Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
+```
+
+`Target` decides how the master is finished: `lufs` (about `-11` for rock, `-14` for a band, `-16` for orchestra and piano), `density` (`0.3`; `0.45` for loud pieces, more squashes the sections together) and `balance` (`0.5`; `0` keeps the sum's own tone). Watch `LRA`: when it falls under 3, the quiet parts are gone.
+
+## Recordings of the person
+
+`./scripts/bloodsound add <audio file> [NAME]` copies any audio file to `recordings/NAME.wav`, which stays out of Git. Play it with `mix.play_takes("voice", [Take { ... }], options)?`:
+
+| Field | Use |
+|---|---|
+| `file`, `at_ns`, `from_s`, `to_s` | Which part of the file, and where it starts in the piece |
+| `fade_in_ms`, `fade_out_ms`, `gain_db` | Edges and level |
+| `shift`, `stretch`, `lasts_ns` | Pitch without length, length without pitch, or an exact length |
+| `material: Material.Voice` | One voice at a time: shifts sound like the same person. Needed for the next two |
+| `throat` | Semitones: smaller person up, bigger person down, same pitch |
+| `tuning: .Some(Tuning.to_notes("D E F# G A B C#")?)` | Pulls onto notes; `strength`, and `glide_ms` `0` for the hard effect |
+| `denoise_db` | Steady noise, learnt from the pauses; `12` to start |
+
+Only edit a voice with its owner's consent, and do not present a changed voice as a real statement of that person.
+
 ## When something is wrong
 
 | Symptom | Fix |

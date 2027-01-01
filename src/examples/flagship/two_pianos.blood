@@ -116,7 +116,7 @@ impl bloodsound.Composer for Talk {
         let mix = bloodsound.Mix.new(form.duration_ns() - early_ns)
         c.seat(mut mix, "left", left, 0.45, -1.0)
         c.seat(mut mix, "right", right, 0.75, 1.0)
-        bloodsound.Piece { title: "Two Pianos", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+        bloodsound.Piece { title: "Two Pianos", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }
 

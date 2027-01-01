@@ -1,0 +1,121 @@
+/// Loose Gravel, an original hard rock piece: a dry riff full of gaps, two guitars left and right, straight drums and a solo.
+namespace bloodsound.loose_gravel
+
+priv struct LooseGravel { sound: str, bpm: f64, gain: f64, room: f64 }
+
+priv const RIFF: str = "[D3 A3 D4]:q> r:e [D3 A3 D4]:e' r:e [F3 C4 F4]:e [G3 D4 G4]:q | r:q C4:e A3:e G3:e F3:e D3:q | [D3 A3 D4]:q> r:e [D3 A3 D4]:e' r:e [C3 G3 C4]:e [G3 D4 G4]:q | r:e G3:e Ab3:e A3:e C4:q [D3 A3 D4]:q'"
+priv const RIFF_BASS: str = "D2:e> D2:e D2:e D2:e D2:e F2:e G2:e G2:e | D2:e D2:e D2:e D2:e D2:e D2:e D2:q | D2:e> D2:e D2:e D2:e D2:e C2:e G1:e G1:e | D2:e G1:e Ab1:e A1:e C2:q D2:q"
+priv const CHORUS: str = "[G2 D3 G3]:q.> [G2 D3 G3]:e [G2 D3 G3]:q [F2 C3 F3]:q | [C3 G3 C4]:q.> [C3 G3 C4]:e [C3 G3 C4]:h | [Bb2 F3 Bb3]:q.> [Bb2 F3 Bb3]:e [Bb2 F3 Bb3]:q [C3 G3 C4]:q | [D3 A3 D4]:h. r:q"
+priv const CHORUS_BASS: str = "G1:e> G1:e G1:e G1:e G1:e G1:e F1:e F1:e | C2:e> C2:e C2:e C2:e C2:e C2:e C2:e C2:e | Bb1:e> Bb1:e Bb1:e Bb1:e Bb1:e Bb1:e C2:e C2:e | D2:e> D2:e D2:e D2:e D2:e D2:e A1:e C2:e"
+/// What a singer would do over the chorus.
+priv const HOOK: str = "B4:q. D5:e~ D5:e B4:e A4:q | G4:h r:q G4:e A4:e | Bb4:q. D5:e~ D5:e F5:e E5:q | D5:h. r:q"
+priv const SOLO: str = "f r:e D5:e F5:e G5:e ( G#5:e A5:e~ A5:q ) | C6:e A5:e G5:e F5:e D5:h | r:e A5:e C6:e A5:e ( C6:e D6:e~ D6:q ) | D6:s C6:s A5:e C6:s A5:s G5:e ( F5:e D5:e ) C5:e D5:e | ff F5:e F5:e G5:e A5:e~ A5:e F5:e G5:q | A5:s C6:s D6:e A5:s C6:s D6:e A5:s C6:s D6:e ( F6:q ) | ( F6:q. D6:e ) C6:e A5:e G5:e F5:e | ( G5:e G#5:e A5:e C6:e ) D6:h"
+
+impl bloodsound.Composer for LooseGravel {
+    fn bind(mut p: bloodsound.PieceParams) -> LooseGravel fails { bloodsound.Error } {
+        LooseGravel {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 122.0, min: 80.0, max: 170.0, help: "Beats per minute" })?
+            gain: p.float(bloodsound.FloatParam { name: "gain", initial: 0.42, min: 0.0, max: 1.0, help: "Distortion of the rhythm guitars; this style needs less than you think" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.07, min: 0.0, max: 0.5, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: LooseGravel) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let intro = form.push("Riff", 4u32)
+        let verse = form.push("Band", 8u32)
+        let chorus = form.push("Chorus", 8u32)
+        let back = form.push("Riff again", 4u32)
+        let solo = form.push("Solo", 8u32)
+        let last = form.push("Last chorus", 8u32)
+        let end = form.push("End", 2u32)
+
+        let left = bloodsound.Part.new()
+        left.write(form, intro.first, "f $RIFF")?
+        let right = bloodsound.Part.new()
+        let bass = bloodsound.Part.new()
+        for span in [verse, solo] {
+            left.write(form, span.first, "f $RIFF | $RIFF")?
+            right.write(form, span.first, "f $RIFF | $RIFF")?
+            bass.write(form, span.first, "f $RIFF_BASS | $RIFF_BASS")?
+        }
+        left.write(form, back.first, "f $RIFF")?
+        right.write(form, back.first, "f $RIFF")?
+        bass.write(form, back.first, "f $RIFF_BASS")?
+        for span in [chorus, last] {
+            left.write(form, span.first, "ff $CHORUS | $CHORUS")?
+            right.write(form, span.first, "ff $CHORUS | $CHORUS")?
+            bass.write(form, span.first, "f $CHORUS_BASS | $CHORUS_BASS")?
+        }
+        left.write(form, end.first, "ff [D3 A3 D4]:w~ | [D3 A3 D4]:h. r:q")?
+        right.write(form, end.first, "ff [D3 A3 D4]:w~ | [D3 A3 D4]:h. r:q")?
+        bass.write(form, end.first, "f D2:w~ | D2:h. r:q")?
+        let lead = bloodsound.Part.new()
+        lead.write(form, chorus.first, "mf $HOOK | $HOOK")?
+        lead.write(form, solo.first, SOLO)?
+        lead.write(form, last.first, "f $HOOK | $HOOK")?
+        lead.write(form, end.first, "ff ( F5:e D5:e~ D5:h. ) | r:w")?
+
+        let kit = bloodsound.Part.new()
+        kit.drum(form, intro, bloodsound.Drum.ClosedHat, "x.x.x.x.")?
+        for span in [verse, back, solo] {
+            kit.drum(form, span, bloodsound.Drum.ClosedHat, "XxXxXxXx")?
+            kit.drum(form, span, bloodsound.Drum.Kick, "X...x... | X...x.x. | X...x... | X..xx...")?
+            kit.drum(form, span, bloodsound.Drum.Snare, "..X...X.")?
+            kit.drum(form, span, bloodsound.Drum.Crash, "X....... | ........ | ........ | ........")?
+        }
+        for span in [chorus, last] {
+            kit.drum(form, span, bloodsound.Drum.Ride, "XxXxXxXx")?
+            kit.drum(form, span, bloodsound.Drum.Kick, "X..xx... | X...x.x.")?
+            kit.drum(form, span, bloodsound.Drum.Snare, "..X...X.")?
+            kit.drum(form, span, bloodsound.Drum.Crash, "X....... | ........")?
+        }
+        // Toms call in every chorus.
+        for bar in [verse.last, solo.last] {
+            let fill = bloodsound.BarSpan { first: bar, last: bar }
+            kit.drum(form, fill, bloodsound.Drum.HighTom, "........xxX.....")?
+            kit.drum(form, fill, bloodsound.Drum.LowTom, "............xxXX")?
+        }
+        let stop = bloodsound.BarSpan { first: end.first, last: end.first }
+        kit.drum(form, stop, bloodsound.Drum.Crash, "X...")?
+        kit.drum(form, stop, bloodsound.Drum.Kick, "X...")?
+        left.humanize(6.0, 0.05, 71)
+        right.humanize(9.0, 0.05, 72)
+        lead.humanize(8.0, 0.04, 73)
+        bass.humanize(5.0, 0.04, 74)
+        kit.humanize(4.0, 0.04, 75)
+
+        let mix = bloodsound.Mix.new(form.duration_ns() + 500_000_000)
+        let dry = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 0.8, high_pass_hz: .Some(95.0) }
+        let crunch = bloodsound.Amp { gain: c.gain.to_f32(), tone: 0.8 }
+        let on_left = bloodsound.BusOptions { pan: -0.7, fx: bloodsound.Fx { amp: .Some(crunch), equalizer: bloodsound.Equalizer { presence_db: 2.5 }, ..dry } }
+        let on_right = bloodsound.BusOptions { pan: 0.7, fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { tone: 0.7, ..crunch }), equalizer: bloodsound.Equalizer { body_db: 1.5 }, ..dry } }
+        let on_lead = bloodsound.BusOptions { gain_db: 4.0, fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { gain: 0.6, tone: 0.8 }), delay_ms: 30_000.0 / c.bpm.to_f32(), delay_mix: 0.1, ..dry } }
+        let on_bass = bloodsound.BusOptions { gain_db: 0.0, width: 0.2, fx: bloodsound.Fx { drive: 0.3, compressor: .Some(bloodsound.Compressor { threshold_db: -26.0, ratio: 4.0, makeup_db: 5.0 }) } }
+        let on_kit = bloodsound.BusOptions { fx: bloodsound.Fx { compressor: .Some(bloodsound.Compressor { threshold_db: -30.0, ratio: 3.0, attack_ms: 18.0, release_ms: 90.0, makeup_db: 5.0, mix: 0.7 }), equalizer: bloodsound.Equalizer { low_db: 3.0, low_hz: 90.0, presence_db: 2.5, air_db: 5.0, air_hz: 6_000.0 }, ..dry } }
+        if c.sound == "recorded" {
+            mix.play_recorded("left guitar", left.notes.view_of(), bloodsound.electric_guitar_map(), [], on_left)
+            mix.play_recorded("right guitar", right.notes.view_of(), bloodsound.electric_guitar_map(), [], on_right)
+            mix.play_recorded("lead guitar", lead.notes.view_of(), bloodsound.electric_guitar_map(), [], on_lead)
+            mix.play_recorded("bass", bass.notes.view_of(), bloodsound.bass_guitar_map(), [], on_bass)
+            mix.play_recorded("drums", kit.notes.view_of(), bloodsound.jazz_kit_map(), [], bloodsound.BusOptions { gain_db: 9.5, ..on_kit })
+        } else {
+            let string = bloodsound.PluckedString { damping: 0.2, bright: 0.6 }
+            mix.play("left guitar", left.notes.view_of(), string, on_left)
+            mix.play("right guitar", right.notes.view_of(), string, on_right)
+            mix.play("lead guitar", lead.notes.view_of(), string, on_lead)
+            mix.play_synth("bass", bass.notes.view_of(), bloodsound.patch_bass(), on_bass)
+            mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -4.0, ..on_kit })
+        }
+        mix.play("low end", bass.notes.view_of(), bloodsound.LowEnd { kicks: kit.hits(bloodsound.Drum.Kick) }, bloodsound.BusOptions { gain_db: 0.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
+        // The guitars step back a little for the solo.
+        mix.group("guitars", ["left guitar", "right guitar"], bloodsound.BusOptions {})?
+        mix.automate("guitars", bloodsound.Knob.Gain, [bloodsound.Turn { at_ns: form.start_ns(solo) - 200_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(solo), to: -2.5 }, bloodsound.Turn { at_ns: form.start_ns(last) - 200_000_000, to: -2.5 }, bloodsound.Turn { at_ns: form.start_ns(last), to: 0.5 }])?
+        bloodsound.Piece { title: "Loose Gravel", form, mix, target: bloodsound.Target { lufs: -11.0, density: 0.45 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<LooseGravel>(std.os.args()) }
+}

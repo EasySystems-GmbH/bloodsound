@@ -1,0 +1,102 @@
+/// The last steps before the limiter: a tonal balance closer to published music, and rounded peaks.
+namespace bloodsound
+
+/// Edges of the five ranges the balance looks at, in Hz.
+priv const RANGE_EDGES: [f64; 6] = [30.0f64, 120.0f64, 500.0f64, 2_000.0f64, 8_000.0f64, 16_000.0f64]
+/// Typical level of each range against the second one, in dB, measured on seventeen released songs.
+priv const RELEASED: [f64; 5] = [2.0f64, 0.0f64, -4.0f64, -7.5f64, -13.0f64]
+
+/// Level of the five ranges in the loud parts, in dB.
+fn range_levels(b: audio.Buffer) -> Vec<f64> {
+    let block: u64 = 9_600
+    let n = b.frames() / block
+    let out: Vec<f64> = []
+    let all = block_powers(b, block, n)
+    let mean: f64 = 0.0
+    for x in all { mean += x / std.num.max(n, 1).to_f64() }
+    let floor = mean * 0.3
+    for k in 0..5 {
+        let part = b.clone()
+        let above = Band.new(.HighPass, RANGE_EDGES[k], 0.0, 0.707)
+        let below = Band.new(.LowPass, RANGE_EDGES[k + 1], 0.0, 0.707)
+        above.run(mut part)
+        below.run(mut part)
+        let powers = block_powers(part, block, n)
+        let sum: f64 = 1.0e-20
+        for i in 0..n { if all[i] >= floor { sum += powers[i] } }
+        out.push(10.0 * std.f64.log10(sum))
+    }
+    out
+}
+
+priv fn block_powers(b: audio.Buffer, block: u64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 0..n {
+        let sum: f64 = 0.0
+        for i in k * block * 2..(k + 1) * block * 2 { sum += b.samples[i].to_f64() * b.samples[i].to_f64() }
+        out.push(sum)
+    }
+    out
+}
+
+/// The equalizer that brings `b` the given share of the way to the balance of released music. A range that is
+/// almost empty stays empty: a flute has no bass to lift, only noise.
+fn balance_for(b: audio.Buffer, share: f32) -> Equalizer {
+    let levels = range_levels(b)
+    let turn: [f32; 5] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    for k in 0..5 {
+        let missing = RELEASED[k] - (levels[k] - levels[1])
+        let trust = std.num.clamp((26.0 - missing) / 10.0, 0.0, 1.0)
+        turn[k] = (std.num.clamp(missing * std.num.clamp(share, 0.0, 1.0).to_f64(), -4.0, 5.0) * trust).to_f32()
+    }
+    Equalizer { low_db: turn[0], low_hz: 105.0, body_db: turn[2], body_hz: 1_000.0, presence_db: turn[3], presence_hz: 4_000.0, air_db: turn[4], air_hz: 9_000.0, q: 0.6 }
+}
+
+/// Bends peaks over instead of leaving them to the limiter, which would turn everything else down with them.
+/// Works at four times the rate, so new overtones do not fold back.
+fn round_peaks(mut b: audio.Buffer, knee: f32, top: f32) {
+    for ear in 0..2 {
+        let up = audio.HalfbandPoly {}
+        let up2 = audio.HalfbandPoly {}
+        let down2 = audio.HalfbandPoly {}
+        let down = audio.HalfbandPoly {}
+        for i in 0..b.frames() {
+            let (a, c) = up.upsample(b.samples[i * 2 + ear])
+            let (a0, a1) = up2.upsample(a)
+            let (c0, c1) = up2.upsample(c)
+            let first = down2.downsample(bend(a0, knee, top), bend(a1, knee, top))
+            let second = down2.downsample(bend(c0, knee, top), bend(c1, knee, top))
+            b.samples[i * 2 + ear] = down.downsample(first, second)
+        }
+    }
+}
+
+priv fn bend(x: f32, knee: f32, top: f32) -> f32 {
+    let size = x.abs()
+    if size <= knee { return x }
+    let bent = knee + (top - knee) * std.f32.tanh((size - knee) / (top - knee))
+    if x < 0.0 { -bent } else { bent }
+}
+
+/// Balance and rounded peaks for a stereo sum that is about to be mastered. A loop is worked on twice in a
+/// row and the second turn kept, so its seam stays seamless.
+fn polish(mut b: audio.Buffer, target: Target, looped: bool) {
+    let loudness = audio.measure_lufs(b.samples.view_of(), b.sample_rate).integrated_lufs
+    if !(loudness > -70.0) { return }
+    let size = b.samples.len()
+    if looped { for i in 0..size { b.samples.push(b.samples[i]) } }
+    // Nothing useful lives down there, and lifting the bass would lift it too.
+    let floor = Band.new(.HighPass, 20.0, 0.0, 0.707)
+    floor.run(mut b)
+    if target.balance > 0.0 { balance_for(b, target.balance).apply(mut b) }
+    if target.density > 0.0 {
+        let density = std.num.clamp(target.density, 0.0, 1.0)
+        let now = audio.measure_lufs(b.samples.view_of(), b.sample_rate).integrated_lufs
+        let g = audio.db_to_lin(target.lufs - now)
+        for i in 0..b.samples.len() { b.samples[i] *= g }
+        Compressor { threshold_db: target.lufs + 7.0, ratio: 1.0 + density, attack_ms: 30.0, release_ms: 180.0, makeup_db: density * 1.5 }.apply(mut b)
+        let top = audio.db_to_lin(target.ceiling_dbtp + 1.0)
+        round_peaks(mut b, top * (1.0 - 0.6 * density), top)
+    }
+    if looped { b.samples = b.samples.view_of()[size..size * 2].to_vec() }
+}

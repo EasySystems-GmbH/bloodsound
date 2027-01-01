@@ -1,0 +1,136 @@
+/// The mixing tools every bus has: a four-band equalizer, a compressor and a de-esser.
+namespace bloodsound
+
+/// Four bands. `0` dB leaves a band alone.
+@derive(Copy)
+pub struct Equalizer {
+    /// Everything below `low_hz`.
+    pub low_db: f32 = 0.0
+    pub low_hz: f32 = 120.0
+    /// Around `body_hz`: warmth, or mud when there is too much.
+    pub body_db: f32 = 0.0
+    pub body_hz: f32 = 350.0
+    /// Around `presence_hz`: clarity, or harshness.
+    pub presence_db: f32 = 0.0
+    pub presence_hz: f32 = 3_000.0
+    /// Everything above `air_hz`.
+    pub air_db: f32 = 0.0
+    pub air_hz: f32 = 9_000.0
+    /// How narrow the two middle bands are.
+    pub q: f32 = 0.9
+}
+
+/// Turns loud passages down, so quiet ones can come up.
+@derive(Copy)
+pub struct Compressor {
+    /// Level above which it works, in dBFS of the unmastered bus.
+    pub threshold_db: f32 = -24.0
+    /// `4` lets one dB through for every four above the threshold.
+    pub ratio: f32 = 3.0
+    pub attack_ms: f32 = 10.0
+    pub release_ms: f32 = 120.0
+    pub makeup_db: f32 = 0.0
+    /// Share of the compressed signal; below `1` the untouched one stays underneath.
+    pub mix: f32 = 1.0
+}
+
+/// A second-order filter for two channels.
+@derive(Copy)
+struct Band { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, l1: f64 = 0.0, l2: f64 = 0.0, r1: f64 = 0.0, r2: f64 = 0.0 }
+
+enum BandShape { LowShelf, Bell, HighShelf, LowPass, HighPass }
+
+/// Filters after Robert Bristow-Johnson's cookbook.
+fn Band.new(shape: BandShape, hz: f64, gain_db: f64, q: f64) -> Band {
+    let w = std.f64.TAU * std.num.clamp(hz, 10.0, 20_000.0) / audio.SR_F64
+    let c = std.f64.cos(w)
+    let alpha = std.f64.sin(w) / (2.0 * std.num.max(q, 0.1))
+    let a = std.f64.pow(10.0, gain_db / 40.0)
+    let s = 2.0 * std.f64.sqrt(a) * alpha
+    let (b0, b1, b2, a0, a1, a2) = match shape {
+        .Bell => (1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a)
+        .LowShelf => (a * (a + 1.0 - (a - 1.0) * c + s), 2.0 * a * (a - 1.0 - (a + 1.0) * c), a * (a + 1.0 - (a - 1.0) * c - s), a + 1.0 + (a - 1.0) * c + s, -2.0 * (a - 1.0 + (a + 1.0) * c), a + 1.0 + (a - 1.0) * c - s)
+        .HighShelf => (a * (a + 1.0 + (a - 1.0) * c + s), -2.0 * a * (a - 1.0 + (a + 1.0) * c), a * (a + 1.0 + (a - 1.0) * c - s), a + 1.0 - (a - 1.0) * c + s, 2.0 * (a - 1.0 - (a + 1.0) * c), a + 1.0 - (a - 1.0) * c - s)
+        .LowPass => ((1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+        .HighPass => ((1.0 + c) * 0.5, -1.0 - c, (1.0 + c) * 0.5, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+    }
+    Band { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+fn Band.step(mut f: Band, l: f64, r: f64) -> (f64, f64) {
+    let x = f.b0 * l + f.l1
+    let y = f.b0 * r + f.r1
+    f.l1 = f.b1 * l - f.a1 * x + f.l2
+    f.l2 = f.b2 * l - f.a2 * x
+    f.r1 = f.b1 * r - f.a1 * y + f.r2
+    f.r2 = f.b2 * r - f.a2 * y
+    (x, y)
+}
+
+fn Band.run(mut f: Band, mut b: audio.Buffer) {
+    for i in 0..b.frames() {
+        let (l, r) = f.step(b.samples[i * 2].to_f64(), b.samples[i * 2 + 1].to_f64())
+        b.samples[i * 2] = l.to_f32()
+        b.samples[i * 2 + 1] = r.to_f32()
+    }
+}
+
+/// Applies every band that is not flat.
+pub fn Equalizer.apply(e: Equalizer, mut b: audio.Buffer) {
+    let q = e.q.to_f64()
+    if e.low_db != 0.0 { let f = Band.new(.LowShelf, e.low_hz.to_f64(), e.low_db.to_f64(), 0.707); f.run(mut b) }
+    if e.body_db != 0.0 { let f = Band.new(.Bell, e.body_hz.to_f64(), e.body_db.to_f64(), q); f.run(mut b) }
+    if e.presence_db != 0.0 { let f = Band.new(.Bell, e.presence_hz.to_f64(), e.presence_db.to_f64(), q); f.run(mut b) }
+    if e.air_db != 0.0 { let f = Band.new(.HighShelf, e.air_hz.to_f64(), e.air_db.to_f64(), 0.707); f.run(mut b) }
+}
+
+/// Share of the way a follower goes in one frame to settle in `ms`.
+fn settle_share(ms: f32) -> f32 { 1.0 - std.f32.exp(-1.0 / (std.num.max(ms, 0.05) * 0.001 * audio.SR_F32)) }
+
+/// Turns both channels down together, so the picture does not move.
+pub fn Compressor.apply(c: Compressor, mut b: audio.Buffer) {
+    let attack = settle_share(c.attack_ms)
+    let release = settle_share(c.release_ms)
+    let slope = 1.0 - 1.0 / std.num.max(c.ratio, 1.0)
+    let makeup = audio.db_to_lin(c.makeup_db)
+    let wet = std.num.clamp(c.mix, 0.0, 1.0)
+    let down: f32 = 0.0
+    for i in 0..b.frames() {
+        let peak = std.num.max(b.samples[i * 2].abs(), b.samples[i * 2 + 1].abs())
+        let over = 20.0 * std.f32.log10(std.num.max(peak, 0.000001)) - c.threshold_db
+        // The bend is 6 dB wide.
+        let want = if over <= -3.0 { 0.0 } else if over >= 3.0 { slope * over } else { slope * (over + 3.0) * (over + 3.0) / 12.0 }
+        down += (want - down) * (if want > down { attack } else { release })
+        let g = 1.0 - wet + wet * audio.db_to_lin(-down) * makeup
+        b.samples[i * 2] *= g
+        b.samples[i * 2 + 1] *= g
+    }
+}
+
+/// Lowers what lies above 5.5 kHz by up to `most_db` while hissing consonants outweigh the voice.
+fn soften_esses(mut b: audio.Buffer, most_db: f32) {
+    let left = audio.Lr8Split.new(5_500.0)
+    let right = audio.Lr8Split.new(5_500.0)
+    let attack = settle_share(1.0)
+    let release = settle_share(40.0)
+    let hiss: f32 = 0.0
+    let all: f32 = 0.0
+    let down: f32 = 0.0
+    for i in 0..b.frames() {
+        let l = b.samples[i * 2]
+        let r = b.samples[i * 2 + 1]
+        let (ll, hl) = left.step(l)
+        let (lr, hr) = right.step(r)
+        let h = hl * hl + hr * hr
+        let a = l * l + r * r
+        hiss += (h - hiss) * (if h > hiss { attack } else { release })
+        all += (a - all) * (if a > all { attack } else { release })
+        // A vowel keeps its treble more than 10 dB below the whole.
+        let over = if all > 0.0000001 { 10.0 * std.f32.log10(std.num.max(hiss / all, 0.000001)) + 8.0 } else { 0.0f32 }
+        let want = std.num.clamp(over * 2.0, 0.0, most_db)
+        down += (want - down) * (if want > down { attack } else { release })
+        let g = audio.db_to_lin(-down)
+        b.samples[i * 2] = ll + hl * g
+        b.samples[i * 2 + 1] = lr + hr * g
+    }
+}

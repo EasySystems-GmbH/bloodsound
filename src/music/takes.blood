@@ -1,0 +1,123 @@
+/// Recordings of your own in a piece: cut, faded, cleaned, tuned, stretched and placed in time.
+namespace bloodsound
+
+/// What a recording holds, which decides how it is stretched and shifted.
+@derive(Copy, Eq, Show)
+pub enum Material {
+    /// One voice, or an instrument that plays one note at a time.
+    Voice
+    /// Anything else.
+    Music
+}
+
+/// One piece of a recording, placed in the music.
+pub struct Take {
+    /// WAV or FLAC, named from the root of the repository: `recordings/voice.wav`. `./scripts/bloodsound add`
+    /// puts a file there.
+    pub file: str
+    /// Where it starts in the piece.
+    pub at_ns: u64 = 0
+    /// Cut from here to there, in seconds of the file. `0` as the end keeps the rest.
+    pub from_s: f64 = 0.0
+    pub to_s: f64 = 0.0
+    pub fade_in_ms: f32 = 5.0
+    pub fade_out_ms: f32 = 20.0
+    pub gain_db: f32 = 0.0
+    pub material: Material = Material.Music
+    /// Semitones up or down. The length stays.
+    pub shift: f32 = 0.0
+    /// `2` plays twice as long. The pitch stays.
+    pub stretch: f64 = 1.0
+    /// Stretches the take to exactly this length instead, for example `form.at_ns(5, 1.0) - form.at_ns(1, 1.0)`.
+    pub lasts_ns: u64 = 0
+    /// `Voice` only. Size of the throat in semitones: up sounds like a smaller person, down like a bigger one,
+    /// at the same pitch.
+    pub throat: f32 = 0.0
+    /// `Voice` only. Pulls the pitch onto notes.
+    pub tuning: Option<Tuning> = .None
+    /// Most that steady background noise is turned down, in dB; `12` is a good start. It is learnt from the
+    /// pauses, so a take without a pause stays as it is.
+    pub denoise_db: f32 = 0.0
+}
+
+/// What the host needs to fill a bus of recordings.
+pub struct TakeOrder {
+    pub takes: Vec<Take>
+    pub options: BusOptions
+}
+
+/// Orders a bus of own recordings. The host loads the files; the piece stays a pure value.
+pub fn Mix.play_takes(mut m: Mix, name: str, move takes: Vec<Take>, options: BusOptions) fails { Error } {
+    for t in takes {
+        let _ = portable(t.file)?
+        if t.to_s > 0.0 && t.to_s <= t.from_s { fail err(ErrorKind.Music, "'${t.file}' ends before it starts: ${t.from_s} to ${t.to_s} s") }
+        if !(t.stretch >= 0.25 && t.stretch <= 4.0) { fail err(ErrorKind.Music, "'${t.file}' can be stretched by 0.25 to 4, not ${t.stretch}") }
+        if t.material == Material.Music && (t.tuning.is_some() || t.throat != 0.0) { fail err(ErrorKind.Music, "'${t.file}': tuning and throat need material: Material.Voice") }
+        let most: f32 = if t.material == Material.Voice { 12.0 } else { 24.0 }
+        if !(t.shift.abs() <= most && t.throat.abs() <= 12.0) { fail err(ErrorKind.Music, "'${t.file}' can be shifted by up to $most semitones") }
+    }
+    m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), pan: options.pan, place: options.place, ambience: options.fx.reverb_mix, takes: .Some(TakeOrder { takes: move takes, options }) })
+}
+
+/// Edits one recording at 48 kHz as its take says, without placing it.
+pub fn Take.edit(t: Take, source: audio.Buffer) -> audio.Buffer fails { Error } {
+    let length = source.frames().to_f64() / audio.SR_F64
+    if t.from_s < 0.0 || t.from_s >= length { fail err(ErrorKind.Music, "'${t.file}' is $length s long and cannot start at ${t.from_s} s") }
+    let from = (t.from_s * audio.SR_F64).to_u64()
+    let to = if t.to_s > 0.0 { std.num.min((t.to_s * audio.SR_F64).to_u64(), source.frames()) } else { source.frames() }
+    let b = audio.Buffer { sample_rate: audio.SR, samples: source.samples.view_of()[from * 2..to * 2].to_vec() }
+    if t.denoise_db > 0.0 { remove_noise(mut b, t.denoise_db) }
+    let stretch = if t.lasts_ns > 0 { t.lasts_ns.to_f64() * 1.0e-9 * audio.SR_F64 / std.num.max(b.frames(), 1).to_f64() } else { t.stretch }
+    if !(stretch >= 0.25 && stretch <= 4.0) { fail err(ErrorKind.Music, "'${t.file}' would have to be stretched by $stretch; 0.25 to 4 is possible") }
+    if t.material == Material.Voice {
+        if t.shift != 0.0 || t.throat != 0.0 || t.tuning.is_some() || stretch != 1.0 { b = resing(b, t.shift, t.throat, stretch, t.tuning) }
+    } else if t.shift != 0.0 || stretch != 1.0 { b = stretch_music(b, t.shift, stretch) }
+    let g = audio.db_to_lin(t.gain_db)
+    let n = b.frames()
+    let rise = std.num.max(t.fade_in_ms * 48.0, 1.0)
+    let fall = std.num.max(t.fade_out_ms * 48.0, 1.0)
+    for i in 0..n {
+        let e = g * std.num.min(i.to_f32() / rise, 1.0) * std.num.min((n - 1 - i).to_f32() / fall, 1.0)
+        b.samples[i * 2] *= e
+        b.samples[i * 2 + 1] *= e
+    }
+    b
+}
+
+/// Places the edited takes of the bus at `index` and applies its effects. Changes nothing.
+pub fn Mix.assemble(m: Mix, index: u64, edited: [audio.Buffer]) -> audio.Buffer {
+    let .Some(order) = m.buses[index].takes.clone() else { return audio.Buffer.silent(audio.SR, 0) }
+    let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(m.render_ns(), audio.SR))
+    for k in 0..edited.len {
+        let at = audio.ns_to_frame(order.takes[k].at_ns, audio.SR) * 2
+        for i in 0..edited[k].samples.len() {
+            if at + i >= out.samples.len() { break }
+            out.samples[at + i] += edited[k].samples[i]
+        }
+    }
+    m.processed(move out, order.options)
+}
+
+/// Two channels as middle and side, each in its own list.
+priv fn middle_side(b: audio.Buffer) -> (Vec<f32>, Vec<f32>) {
+    let mid: Vec<f32> = []
+    let side: Vec<f32> = []
+    for i in 0..b.frames() { mid.push(0.5 * (b.samples[i * 2] + b.samples[i * 2 + 1])); side.push(0.5 * (b.samples[i * 2] - b.samples[i * 2 + 1])) }
+    (mid, side)
+}
+
+/// Any sound with another length or pitch, through a phase vocoder. Sharp attacks get softer.
+priv fn stretch_music(b: audio.Buffer, shift: f32, stretch: f64) -> audio.Buffer {
+    let (mid, side) = middle_side(b)
+    if stretch != 1.0 {
+        mid = audio.phase_vocoder_stretch(mid.view_of(), stretch.to_f32())
+        side = audio.phase_vocoder_stretch(side.view_of(), stretch.to_f32())
+    }
+    if shift != 0.0 {
+        mid = audio.phase_vocoder_pitch_shift(mid.view_of(), shift)
+        side = audio.phase_vocoder_pitch_shift(side.view_of(), shift)
+    }
+    let out = audio.Buffer.silent(audio.SR, mid.len())
+    for i in 0..mid.len() { out.samples[i * 2] = mid[i] + side[i]; out.samples[i * 2 + 1] = mid[i] - side[i] }
+    out
+}

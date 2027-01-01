@@ -1,0 +1,110 @@
+/// Night Drive, an original synthwave piece: pulsing bass, wide saws, big gated snare and a lead over the skyline.
+namespace bloodsound.night_drive
+
+priv struct NightDrive { bpm: f64, pump: f64, room: f64 }
+
+/// The lead over D minor, B flat, F and C, two bars each, and its answer.
+priv const LEAD: str = "( D5:q.> F5:e~ F5:q ) E5:e D5:e | ( A4:h. ) r:e C5:e | ( D5:q.> F5:e~ F5:q ) G5:e A5:e | ( F5:h. ) r:q | ( C5:q.> F5:e~ F5:q ) G5:e F5:e | ( A5:h F5:q ) C5:q | ( G5:q.> E5:e~ E5:q ) D5:e C5:e | ( E5:h. ) r:q"
+priv const ANSWER: str = "( D5:q.> F5:e~ F5:q ) E5:e D5:e | ( A5:h. ) r:e G5:e | ( F5:q.> D5:e~ D5:q ) F5:e A5:e | ( Bb5:h. ) r:q | ( A5:q.> G5:e~ G5:q ) F5:e G5:e | ( A5:h C6:q ) A5:q | ( G5:q.> E5:e~ E5:q ) G5:e C6:e | ( D6:w )"
+
+priv fn pulse(root: str) -> str { "$root:e' $root:e $root:e' $root:e $root:e' $root:e $root:e' $root:e" }
+
+/// Two bars for each chord.
+priv fn twice(a: str, b: str, c: str, d: str) -> str { "$a | $a | $b | $b | $c | $c | $d | $d" }
+
+impl bloodsound.Composer for NightDrive {
+    fn bind(mut p: bloodsound.PieceParams) -> NightDrive fails { bloodsound.Error } {
+        NightDrive {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 104.0, min: 80.0, max: 130.0, help: "Beats per minute" })?
+            pump: p.float(bloodsound.FloatParam { name: "pump", initial: 7.0, min: 0.0, max: 18.0, unit: "dB", help: "How far the bass drum pushes bass and chords down" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.22, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: NightDrive) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let intro = form.push("Headlights", 8u32)
+        let road = form.push("Road", 8u32)
+        let theme = form.push("Theme", 8u32)
+        let bridge = form.push("Tunnel", 8u32)
+        let skyline = form.push("Skyline", 8u32)
+        let out = form.push("Tail lights", 5u32)
+
+        let bass = bloodsound.Part.new()
+        let line = twice(pulse("D2"), pulse("Bb1"), pulse("F2"), pulse("C2"))
+        for (span, level) in [(road, "mf"), (theme, "f"), (skyline, "f")] { bass.write(form, span.first, "$level $line")? }
+        bass.write(form, out.first, "f D2:h. r:q")?
+        let saws = bloodsound.Part.new()
+        let chords = twice("[D3 A3 D4 F4]:w", "[D3 Bb3 D4 F4]:w", "[C3 A3 C4 F4]:w", "[C3 G3 C4 E4]:w")
+        for (span, level) in [(theme, "mf"), (skyline, "f")] { saws.write(form, span.first, "$level $chords")? }
+        saws.write(form, out.first, "f [D3 A3 D4 F4]:w")?
+        let pad = bloodsound.Part.new()
+        pad.gate = 1.0
+        pad.write(form, intro.first, "p < ${twice("[D3 A3 F4]:w", "[D3 Bb3 F4]:w", "[C3 A3 F4]:w", "[C3 G3 E4]:w")} mp")?
+        pad.write(form, bridge.first, "mp ${twice("[D3 G3 Bb3]:w", "[D3 A3 F4]:w", "[D3 G3 Bb3]:w", "[C#3 A3 E4]:w")}")?
+        pad.write(form, out.first, "mf > [D3 A3 F4]:w~ | [D3 A3 F4]:w~ | [D3 A3 F4]:w p | r:w | r:w")?
+
+        // Sixteenths that climb through the chord, one pattern for every two bars.
+        let drops = bloodsound.Part.new()
+        let climb = climbing()
+        drops.write(form, intro.first, "mp < $climb mf")?
+        drops.write(form, road.first, "mf $climb")?
+        drops.write(form, theme.first, "mp $climb")?
+        drops.write(form, skyline.first, "mf $climb")?
+        let lead = bloodsound.Part.new()
+        lead.write(form, theme.first, "mf $LEAD")?
+        lead.write(form, skyline.first, "f $ANSWER")?
+        lead.humanize(5.0, 0.03, 61)
+
+        let kit = bloodsound.Part.new()
+        for span in [road, theme, skyline] {
+            kit.drum(form, span, bloodsound.Drum.Kick, "X...x...X...x... | X...x...X...x.x.")?
+            kit.drum(form, span, bloodsound.Drum.Snare, "....X.......X...")?
+        }
+        for span in [theme, skyline] { kit.drum(form, span, bloodsound.Drum.ClosedHat, "x.o.x.o.x.o.x.oo")? }
+        kit.drum(form, bloodsound.BarSpan { first: road.first, last: skyline.first }, bloodsound.Drum.Crash, "X............... | ................ | ................ | ................ | ................ | ................ | ................ | ................")?
+        // The tunnel has only a heartbeat, then the toms call everybody back.
+        kit.drum(form, bloodsound.BarSpan { first: bridge.first, last: bridge.last - 1u32 }, bloodsound.Drum.Kick, "x.x.............")?
+        let fill = bloodsound.BarSpan { first: bridge.last, last: bridge.last }
+        kit.drum(form, fill, bloodsound.Drum.HighTom, "x..xX...........")?
+        kit.drum(form, fill, bloodsound.Drum.LowTom, "........x..xX.XX")?
+        let stop = bloodsound.BarSpan { first: out.first, last: out.first }
+        kit.drum(form, stop, bloodsound.Drum.Kick, "X...............")?
+        kit.drum(form, stop, bloodsound.Drum.Crash, "X...............")?
+
+        let mix = bloodsound.Mix.new(form.at_ns(out.first, 1.0) + 9_000_000_000)
+        let hits: Vec<u64> = []
+        for n in kit.notes { if n.midi == 36.0 { hits.push(n.at_ns) } }
+        mix.duck_on(move hits)
+        let wide = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 2.8, high_pass_hz: .Some(160.0) }
+        let dotted = 45_000.0 / c.bpm.to_f32()
+        mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit { tune: 0.94, wires: 1.0, bright: 0.85 }, bloodsound.BusOptions { gain_db: 2.0, fx: bloodsound.Fx { drive: 0.3, equalizer: bloodsound.Equalizer { air_db: 2.0, air_hz: 6_000.0 }, compressor: .Some(bloodsound.Compressor { threshold_db: -24.0, ratio: 4.0, attack_ms: 12.0, release_ms: 80.0, makeup_db: 4.0 }), reverb_mix: 0.14, reverb_s: 0.9 } })
+        mix.play_synth("bass", bass.notes.view_of(), bloodsound.patch_bass(), bloodsound.BusOptions { gain_db: 0.0, fx: bloodsound.Fx { drive: 0.35 } })
+        mix.play_synth("saws", saws.notes.view_of(), bloodsound.patch_supersaw(), bloodsound.BusOptions { gain_db: -4.0, width: 1.2, fx: bloodsound.Fx { equalizer: bloodsound.Equalizer { body_db: -2.0, air_db: 7.0, air_hz: 4_000.0 }, ..wide } })
+        mix.play_synth("pad", pad.notes.view_of(), bloodsound.patch_pad(), bloodsound.BusOptions { gain_db: -1.0, fx: bloodsound.Fx { phaser: 0.7, sweep_hz: 0.12, ..wide } })
+        mix.play_synth("drops", drops.notes.view_of(), bloodsound.patch_pluck(), bloodsound.BusOptions { gain_db: -5.0, pan: 0.25, fx: bloodsound.Fx { delay_ms: dotted, delay_mix: 0.3, lofi: 0.25, ..wide } })
+        mix.play_synth("lead", lead.notes.view_of(), bloodsound.patch_lead(), bloodsound.BusOptions { gain_db: 0.0, fx: bloodsound.Fx { equalizer: bloodsound.Equalizer { presence_db: 3.0, air_db: 5.0, air_hz: 5_000.0 }, chorus: 0.3, delay_ms: dotted, delay_mix: 0.22, ..wide } })
+        // The drops come out of the dark, and sink into the tunnel's echo.
+        mix.automate("drops", bloodsound.Knob.LowPass, [bloodsound.Turn { at_ns: 0, to: 350.0 }, bloodsound.Turn { at_ns: form.start_ns(theme), to: 16_000.0 }])?
+        mix.automate("lead", bloodsound.Knob.Hall(5.0), [bloodsound.Turn { at_ns: form.end_ns(theme) - 1_500_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.end_ns(theme), to: 0.5 }, bloodsound.Turn { at_ns: form.end_ns(theme) + 500_000_000, to: 0.0 }])?
+        // Bass, chords and drops breathe together with the bass drum.
+        mix.group("engine", ["bass", "saws", "drops"], bloodsound.BusOptions { duck_db: -c.pump.to_f32(), duck_release_ms: 230.0 })?
+        bloodsound.Piece { title: "Night Drive", form, mix, target: bloodsound.Target { lufs: -12.0, density: 0.35, balance: 0.25 } }
+    }
+}
+
+/// Two bars of sixteenths over each of the four chords.
+priv fn climbing() -> str {
+    let out: Vec<str> = []
+    for notes in ["D4 F4 A4 D5", "D4 F4 Bb4 D5", "C4 F4 A4 C5", "C4 E4 G4 C5"] {
+        let n: Vec<str> = []
+        for x in notes.split(" ") { n.push(x.clone()) }
+        let bar = "${n[0]}:s' ${n[2]}:s' ${n[1]}:s' ${n[3]}:s' ${n[2]}:s' ${n[0]}:s' ${n[3]}:s' ${n[1]}:s'"
+        for _ in 0..2 { out.push("$bar $bar") }
+    }
+    std.text.join(out, " | ")
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<NightDrive>(std.os.args()) }
+}

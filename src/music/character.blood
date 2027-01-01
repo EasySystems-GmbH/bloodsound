@@ -1,0 +1,121 @@
+/// Effects that change a sound on purpose: a guitar amplifier, old digital gear, phaser and flanger.
+namespace bloodsound
+
+/// A tube amplifier with its loudspeaker.
+@derive(Copy)
+pub struct Amp {
+    /// `0` barely breaks up, `1` is a wall of distortion.
+    pub gain: f32 = 0.5
+    /// Dark to bright, `0..1`.
+    pub tone: f32 = 0.5
+    /// The loudspeaker takes the fizz off. Without it you hear the bare circuit.
+    pub speaker: bool = true
+}
+
+/// Two halfband filters in a row: four times the rate, so new overtones do not fold back.
+@derive(Copy)
+priv struct Oversampled {
+    up: audio.HalfbandPoly = audio.HalfbandPoly {}, up2: audio.HalfbandPoly = audio.HalfbandPoly {}
+    down2: audio.HalfbandPoly = audio.HalfbandPoly {}, down: audio.HalfbandPoly = audio.HalfbandPoly {}
+}
+
+/// One tube: it clips one side sooner than the other, which adds even overtones.
+priv fn tube(x: f32) -> f32 { if x > 0.0 { std.f32.tanh(x) } else { 1.25 * std.f32.tanh(x * 0.8) } }
+
+priv fn Oversampled.step(mut o: Oversampled, x: f32, drive: f32) -> f32 {
+    let (a, b) = o.up.upsample(x)
+    let (a0, a1) = o.up2.upsample(a)
+    let (b0, b1) = o.up2.upsample(b)
+    // Two tubes, the second driven by the first.
+    let first = o.down2.downsample(tube(tube(a0 * drive) * 1.8 + 0.1), tube(tube(a1 * drive) * 1.8 + 0.1))
+    let second = o.down2.downsample(tube(tube(b0 * drive) * 1.8 + 0.1), tube(tube(b1 * drive) * 1.8 + 0.1))
+    o.down.downsample(first, second)
+}
+
+fn mean_power(b: audio.Buffer) -> f64 {
+    let sum: f64 = 0.0
+    for x in b.samples { sum += x.to_f64() * x.to_f64() }
+    sum / std.num.max(b.samples.len(), 1).to_f64()
+}
+
+/// Plays the bus through the amplifier and keeps its loudness, so more gain is only more distortion.
+pub fn Amp.apply(a: Amp, mut b: audio.Buffer) {
+    let before = mean_power(b)
+    if before < 1.0e-14 { return }
+    let gain = std.num.clamp(a.gain, 0.0, 1.0)
+    // The input is brought to one level first: quiet buses break up like loud ones.
+    let drive = audio.db_to_lin(gain * 42.0 - 6.0) * (0.1 / std.f64.sqrt(before)).to_f32()
+    let tone = std.num.clamp(a.tone, 0.0, 1.0).to_f64()
+    let tight = Band.new(.HighPass, 60.0 + 90.0 * gain.to_f64(), 0.0, 0.707)
+    tight.run(mut b)
+    let left = Oversampled {}
+    let right = Oversampled {}
+    for i in 0..b.frames() {
+        b.samples[i * 2] = left.step(b.samples[i * 2], drive)
+        b.samples[i * 2 + 1] = right.step(b.samples[i * 2 + 1], drive)
+    }
+    let chain: Vec<Band> = [Band.new(.HighPass, 25.0, 0.0, 0.707), Band.new(.HighShelf, 1_800.0, tone * 16.0 - 8.0, 0.707)]
+    if a.speaker {
+        chain.push(Band.new(.HighPass, 85.0, 0.0, 0.9))
+        chain.push(Band.new(.Bell, 2_600.0, 4.0, 1.0))
+        chain.push(Band.new(.LowPass, 5_000.0, 0.0, 0.8))
+        chain.push(Band.new(.LowPass, 5_600.0, 0.0, 0.6))
+    }
+    for f in chain { let g = f; g.run(mut b) }
+    let back = std.f64.sqrt(before / std.num.max(mean_power(b), 1.0e-14)).to_f32()
+    for i in 0..b.samples.len() { b.samples[i] *= back }
+}
+
+/// Fewer bits and a lower sampling rate, as on early samplers.
+fn make_lofi(mut b: audio.Buffer, amount: f32) {
+    let a = std.num.clamp(amount, 0.0, 1.0)
+    let old = audio.GritFx.new(16.0 - 9.0 * a, 1.0 + 7.0 * a, 0.0, 0.0)
+    old.process_buffer(mut b)
+    let dull = Band.new(.LowPass, 14_000.0 - 9_000.0 * a.to_f64(), 0.0, 0.707)
+    dull.run(mut b)
+}
+
+/// A slow wave from `0` to `1`; `turn` shifts it, in turns.
+priv fn sway(i: u64, hz: f32, turn: f64) -> f64 { 0.5 - 0.5 * std.f64.cos(std.f64.TAU * (i.to_f64() * hz.to_f64() / audio.SR_F64 + turn)) }
+
+/// Six turning filters, heard against the plain sound: notches that wander.
+fn phase_sweep(mut b: audio.Buffer, amount: f32, hz: f32) {
+    let wet = 0.5 * std.num.clamp(amount, 0.0, 1.0)
+    for ear in 0..2 {
+        let state: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+        let last: f32 = 0.0
+        let c: f32 = 0.0
+        for i in 0..b.frames() {
+            if i % 16 == 0 {
+                let t = std.f64.tan(std.f64.PI * 250.0 * std.f64.pow(12.0, sway(i, hz, ear.to_f64() * 0.25)) / audio.SR_F64)
+                c = ((t - 1.0) / (t + 1.0)).to_f32()
+            }
+            let dry = b.samples[i * 2 + ear]
+            let x = dry + last * 0.45
+            for k in 0..6 {
+                let y = c * x + state[k]
+                state[k] = x - c * y
+                x = y
+            }
+            last = x
+            b.samples[i * 2 + ear] = dry * (1.0 - wet) + x * wet
+        }
+    }
+}
+
+/// A copy a few thousandths of a second late, wandering: the sound of a passing jet.
+fn flange_sweep(mut b: audio.Buffer, amount: f32, hz: f32) {
+    let wet = 0.5 * std.num.clamp(amount, 0.0, 1.0)
+    for ear in 0..2 {
+        let line: Vec<f32> = Vec.filled(512, 0.0)
+        for i in 0..b.frames() {
+            let back = 24.0 + 260.0 * sway(i, hz, ear.to_f64() * 0.25)
+            let whole = back.to_u64()
+            let t = (back - whole.to_f64()).to_f32()
+            let late = line[(i + 512 - whole) & 511] * (1.0 - t) + line[(i + 511 - whole) & 511] * t
+            let dry = b.samples[i * 2 + ear]
+            line[i & 511] = dry + late * 0.5
+            b.samples[i * 2 + ear] = dry * (1.0 - wet) + late * wet
+        }
+    }
+}

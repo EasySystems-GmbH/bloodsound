@@ -132,10 +132,12 @@ impl bloodsound.Composer for Always {
                 (32u32, "r:h pp < G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t | f C3:q r:h."), (40u32, "r:h. mf G2:e G2:e | f C3:q r:h."), (48u32, "r:h f G2:h")
             ] }
         ]
+        let low: Vec<bloodsound.Note> = []
         let seed: u64 = 60
         for p in players {
             let part = bloodsound.Part.new()
             for (bar, music) in p.music { part.write(form, bar, music)? }
+            if p.name == "bass" { low = part.notes.clone() }
             seed += 1
             let notes: Vec<bloodsound.Note> = if p.name == "choir" && recorded { bloodsound.ensemble(part.notes.view_of(), 4, seed) } else {
                 part.humanize(6.0, 0.02, seed)
@@ -165,7 +167,8 @@ impl bloodsound.Composer for Always {
         let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.10, reverb_s: 1.6 }, gain_db: 10.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 32.0, lfe: 0.6 }) }
         if recorded { mix.play_recorded("drums", drums.notes.view_of(), bloodsound.jazz_kit_map(), [], on) }
         else { mix.play("drums", drums.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -6.0, ..on }) }
-        bloodsound.Piece { title: "Schon immer", form, mix, target: bloodsound.Target { lufs: -16.0 } }
+        mix.play("low end", low.view_of(), bloodsound.LowEnd { kicks: drums.hits(bloodsound.Drum.Kick) }, bloodsound.BusOptions { gain_db: -5.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
+        bloodsound.Piece { title: "Schon immer", form, mix, target: bloodsound.Target { lufs: -14.0 } }
     }
 }
 

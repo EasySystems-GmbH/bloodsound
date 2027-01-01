@@ -48,7 +48,7 @@ impl bloodsound.Composer for Birthday {
             mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: room })
             mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: room, gain_db: 1.5 })
         }
-        bloodsound.Piece { title: "Happy Birthday", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+        bloodsound.Piece { title: "Happy Birthday", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }
 

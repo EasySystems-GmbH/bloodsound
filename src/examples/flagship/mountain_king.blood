@@ -128,7 +128,7 @@ impl bloodsound.Composer for Hall {
         let on = bloodsound.BusOptions { fx, gain_db: 9.0, place: .Some(bloodsound.Place { angle: 180.0, spread: 70.0 }) }
         if c.sound == "recorded" { mix.play_recorded("cymbal", crash.notes.view_of(), bloodsound.jazz_kit_map(), [], on) }
         else { mix.play("cymbal", crash.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -9.0, ..on }) }
-        bloodsound.Piece { title: "In the Hall of the Mountain King", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+        bloodsound.Piece { title: "In the Hall of the Mountain King", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }
 

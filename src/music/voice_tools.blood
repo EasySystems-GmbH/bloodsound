@@ -1,0 +1,262 @@
+/// Tools for one voice: following its pitch, tuning it, changing pitch, length and throat, and taking steady
+/// noise out. Pitch and length change by cutting the voice into its single vibrations and setting them closer,
+/// wider, twice or not at all, so a shifted voice still sounds like the same person.
+namespace bloodsound
+
+/// Pulls a voice onto notes.
+@derive(Copy)
+pub struct Tuning {
+    /// Which of the twelve notes from C to B may sound.
+    pub notes: [bool; 12] = [true, true, true, true, true, true, true, true, true, true, true, true]
+    /// `1` goes all the way to the note, `0.5` halfway.
+    pub strength: f32 = 1.0
+    /// How fast it gets there. About `80` keeps vibrato and slides; `0` is the hard effect.
+    pub glide_ms: f32 = 80.0
+}
+
+/// A tuning to the named notes, for example `"D E F# G A B C#"`.
+pub fn Tuning.to_notes(names: str) -> Tuning fails { Error } {
+    let t = Tuning {}
+    for k in 0..12 { t.notes[k] = false }
+    let some = false
+    for name in names.split(" ") {
+        if name.is_empty() { continue }
+        let .Some(midi) = parse_pitch("${name}4") else { fail err(ErrorKind.Music, "'$name' is not a note to tune to; write C, F# or Bb") }
+        t.notes[midi.to_u64() % 12] = true
+        some = true
+    }
+    if !some { fail err(ErrorKind.Music, "a tuning needs at least one note") }
+    t
+}
+
+/// Frames between two readings of the pitch.
+priv const PITCH_HOP: u64 = 480
+
+/// The pitch of a voice every hundredth of a second, in Hz; `0` where nothing is sung.
+pub fn follow_pitch(x: [f32]) -> Vec<f64> {
+    let yin = audio.YinDetector.new(audio.SR, 65.0, 1_100.0, 1_024)
+    let span = yin.span()
+    let raw: Vec<f64> = []
+    let padded: Vec<f32> = Vec.filled(span / 2, 0.0)
+    for s in x { padded.push(s) }
+    for _ in 0..span { padded.push(0.0) }
+    for k in 0..x.len / PITCH_HOP + 1 {
+        let at = k * PITCH_HOP
+        let found = yin.detect(padded.view_of()[at..at + span])
+        raw.push(if found is .Some(p) { if p.clarity > 0.75 { p.hz.to_f64() } else { 0.0 } } else { 0.0 })
+    }
+    // The middle of five readings drops single octave errors.
+    let out: Vec<f64> = []
+    for k in 0..raw.len() {
+        let near: Vec<f64> = []
+        for j in (if k < 2 { 0 } else { k - 2 })..std.num.min(k + 3, raw.len()) { if raw[j] > 0.0 { near.push(raw[j]) } }
+        if raw[k] == 0.0 || near.len() < 2 { out.push(0.0); continue }
+        for a in 1..near.len() { let b = a; while b > 0 && near[b - 1] > near[b] { let t = near[b]; near[b] = near[b - 1]; near[b - 1] = t; b -= 1 } }
+        out.push(near[near.len() / 2])
+    }
+    out
+}
+
+/// Semitones each reading has to move for the tuning.
+priv fn corrections(pitch: [f64], t: Tuning) -> Vec<f64> {
+    let share = if t.glide_ms <= 0.0 { 1.0 } else { 1.0 - std.f64.exp(-10.0 / t.glide_ms.to_f64()) }
+    let out: Vec<f64> = []
+    let now: f64 = 0.0
+    let held: f64 = -1.0
+    let singing = false
+    for hz in pitch {
+        if hz <= 0.0 { singing = false; out.push(0.0); continue }
+        let note = 69.0 + 12.0 * std.f64.log2(hz / 440.0)
+        // The held note stays until the voice has clearly left it.
+        if !singing || (note - held).abs() > 0.6 {
+            let best: f64 = 100.0
+            for k in 0..128 { if t.notes[k % 12] && (k.to_f64() - note).abs() < best { best = (k.to_f64() - note).abs(); held = k.to_f64() } }
+        }
+        let want = (held - note) * std.num.clamp(t.strength, 0.0, 1.0).to_f64()
+        now = if singing { now + (want - now) * share } else { want }
+        singing = true
+        out.push(now)
+    }
+    out
+}
+
+/// One vibration of the voice: where it lies and how long it is, in frames.
+@derive(Copy)
+priv struct Pulse { at: f64, period: f64, sung: bool }
+
+/// Cuts a voice into vibrations. Each lies where it looks most like the one before.
+priv fn pulses(x: [f32], pitch: [f64]) -> Vec<Pulse> {
+    let out: Vec<Pulse> = []
+    let at: u64 = 0
+    let singing = false
+    while at < x.len {
+        let hz = pitch[std.num.min(at / PITCH_HOP, pitch.len - 1)]
+        if hz <= 0.0 { out.push(Pulse { at: at.to_f64(), period: 240.0, sung: false }); at += 240; singing = false; continue }
+        let period = audio.SR_F64 / hz
+        let p = (period + 0.5).to_u64()
+        if !singing {
+            // Begin on the strongest point of the first vibration.
+            let best = at
+            for i in at..std.num.min(at + p, x.len) { if x[i].abs() > x[best].abs() { best = i } }
+            at = best
+            singing = true
+            out.push(Pulse { at: at.to_f64(), period, sung: true })
+            at += p
+            continue
+        }
+        let before = out[out.len() - 1].at.to_u64()
+        let reach = std.num.max(p / 6, 2)
+        let best = at
+        let top: f64 = -1.0e30
+        if at >= reach + p / 2 && before >= p / 2 && at + reach + p / 2 < x.len {
+            for c in at - reach..at + reach + 1 {
+                let sum: f64 = 0.0
+                let power: f64 = 1.0e-9
+                for j in 0..p / 2 {
+                    let u = x[c - p / 2 + j * 2].to_f64()
+                    sum += u * x[before - p / 2 + j * 2].to_f64()
+                    power += u * u
+                }
+                let score = sum / std.f64.sqrt(power)
+                if score > top { top = score; best = c }
+            }
+        }
+        out.push(Pulse { at: best.to_f64(), period, sung: true })
+        at = best + p
+    }
+    out
+}
+
+/// A sample between two frames of one channel, on a cubic curve.
+priv fn read_between(s: [f32], at: f64, ear: u64) -> f32 {
+    if at < 1.0 { return 0.0 }
+    let i = at.to_u64()
+    if i * 2 + 5 >= s.len { return 0.0 }
+    let u = (at - i.to_f64()).to_f32()
+    let a = s[i * 2 - 2 + ear]
+    let b = s[i * 2 + ear]
+    let c = s[i * 2 + 2 + ear]
+    let d = s[i * 2 + 4 + ear]
+    b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)))
+}
+
+/// The voice with another pitch, throat and length, tuned if asked.
+pub fn resing(b: audio.Buffer, shift: f32, throat: f32, stretch: f64, tuning: Option<Tuning>) -> audio.Buffer {
+    let mono: Vec<f32> = []
+    for i in 0..b.frames() { mono.push(0.5 * (b.samples[i * 2] + b.samples[i * 2 + 1])) }
+    let frames = (b.frames().to_f64() * stretch + 0.5).to_u64()
+    let out = audio.Buffer.silent(audio.SR, frames)
+    if b.frames() == 0 { return out }
+    let pitch = follow_pitch(mono.view_of())
+    let moves = if tuning is .Some(t) { corrections(pitch.view_of(), t) } else { Vec.filled(pitch.len(), 0.0) }
+    let marks = pulses(mono.view_of(), pitch.view_of())
+    let size = std.f64.exp2(throat.to_f64() / 12.0)
+    let src = b.samples.view_of()
+    let t = marks[0].at * stretch
+    let k: u64 = 0
+    let last: u64 = std.u64.MAX
+    let again: u64 = 0
+    while t < frames.to_f64() {
+        let s = t / stretch
+        while k + 1 < marks.len() && (marks[k + 1].at - s).abs() <= (marks[k].at - s).abs() { k += 1 }
+        let m = marks[k]
+        again = if k == last { again + 1 } else { 0 }
+        last = k
+        let ratio = if m.sung { std.f64.exp2((shift.to_f64() + moves[std.num.min((m.at / PITCH_HOP.to_f64()).to_u64(), moves.len() - 1)]) / 12.0) } else { 1.0 }
+        // Only what is sung has a throat to change the size of; breath and consonants change along.
+        let half = m.period / size
+        let step = m.period / ratio
+        let gain = (if step < half { step / half } else { 1.0 }).to_f32()
+        // A breath repeated as it is would buzz, so every other copy runs backwards.
+        let way = if !m.sung && again % 2 == 1 { -size } else { size }
+        let lo = std.num.max(std.f64.floor(t - half) + 1.0, 0.0).to_u64()
+        let hi = std.num.min(std.f64.ceil(t + half).to_u64(), frames)
+        for i in lo..hi {
+            let off = i.to_f64() - t
+            let w = (0.5 + 0.5 * std.f64.cos(std.f64.PI * off / half)).to_f32() * gain
+            out.samples[i * 2] += w * read_between(src, m.at + off * way, 0)
+            out.samples[i * 2 + 1] += w * read_between(src, m.at + off * way, 1)
+        }
+        t += step
+    }
+    out
+}
+
+priv const NOISE_N: u64 = 2048
+priv const NOISE_HOP: u64 = 512
+
+/// Turns down steady noise. It is learnt from the quietest tenth of the recording, which has to lie well below
+/// the rest; otherwise there is no pause to learn from, and nothing changes.
+pub fn remove_noise(mut b: audio.Buffer, most_db: f32) {
+    let n = b.frames()
+    if n < NOISE_N * 4 { return }
+    let window = audio.hann_window(NOISE_N)
+    let count = n / NOISE_HOP + 4
+    let half = NOISE_N / 2
+    // Power of every frame and band first, then the gains.
+    let power: Vec<f32> = []
+    power.reserve(count * (half + 1))
+    let loud: Vec<(f32, u64)> = []
+    for k in 0..count {
+        let (re, im) = noise_frame(b, k, window.view_of())
+        let sum: f32 = 0.0
+        for j in 0..half + 1 {
+            let j2 = (NOISE_N - j) % NOISE_N
+            let p = 0.5 * (re[j] * re[j] + im[j] * im[j] + re[j2] * re[j2] + im[j2] * im[j2])
+            power.push(p)
+            sum += p
+        }
+        // Frames that reach over an edge of the recording say nothing about its noise.
+        if k >= 3 && k + 4 < count && sum > 1.0e-9 { loud.push((sum, k)) }
+    }
+    if loud.len() < 20 { return }
+    loud.sort_by { (a: (f32, u64), c: (f32, u64)) -> Ordering => if a.0 < c.0 { Ordering.Less } else if a.0 > c.0 { Ordering.Greater } else { a.1.cmp(c.1) } }
+    let quiet = std.num.max(loud.len() / 10, 4)
+    if loud[loud.len() * 9 / 10].0 < loud[quiet].0 * 30.0 { return }
+    let noise: Vec<f32> = Vec.filled(half + 1, 0.0)
+    for q in 0..quiet { for j in 0..half + 1 { noise[j] += power[loud[q].1 * (half + 1) + j] / quiet.to_f32() } }
+    let floor = audio.db_to_lin(-most_db)
+    let gains: Vec<f32> = Vec.filled(half + 1, 1.0)
+    let out = audio.Buffer.silent(audio.SR, n)
+    for k in 0..count {
+        for j in 0..half + 1 {
+            // Neighbours in time and pitch decide together, so single bands do not twinkle.
+            let sum: f32 = 0.0
+            let parts: f32 = 0.0
+            for dk in 0..3 { for dj in 0..3 {
+                if k + dk < 1 || k + dk > count || j + dj < 1 || j + dj > half + 1 { continue }
+                sum += power[(k + dk - 1) * (half + 1) + j + dj - 1]
+                parts += 1.0
+            } }
+            let want = std.num.max(1.0 - 2.5 * noise[j] / std.num.max(sum / parts, 1.0e-20), floor)
+            gains[j] = if want > gains[j] { want } else { gains[j] * 0.6 + want * 0.4 }
+        }
+        let (re, im) = noise_frame(b, k, window.view_of())
+        for j in 0..NOISE_N { let g = gains[std.num.min(j, NOISE_N - j)]; re[j] *= g; im[j] *= g }
+        audio.ifft_radix2_inplace(mut re, mut im, NOISE_N)
+        for j in 0..NOISE_N {
+            let at = k * NOISE_HOP + j
+            if at < NOISE_N - NOISE_HOP || at - (NOISE_N - NOISE_HOP) >= n { continue }
+            let w = window[j] / 1.5
+            out.samples[(at - (NOISE_N - NOISE_HOP)) * 2] += re[j] * w
+            out.samples[(at - (NOISE_N - NOISE_HOP)) * 2 + 1] += im[j] * w
+        }
+    }
+    b.samples = std.mem.take(mut out.samples)
+}
+
+/// Frame `k` in bands: the left channel as the real part, the right one as the imaginary part.
+priv fn noise_frame(b: audio.Buffer, k: u64, window: [f32]) -> (Vec<f32>, Vec<f32>) {
+    let re: Vec<f32> = Vec.filled(NOISE_N, 0.0)
+    let im: Vec<f32> = Vec.filled(NOISE_N, 0.0)
+    for j in 0..NOISE_N {
+        let at = k * NOISE_HOP + j
+        if at < NOISE_N - NOISE_HOP { continue }
+        let i = at - (NOISE_N - NOISE_HOP)
+        if i >= b.frames() { break }
+        re[j] = b.samples[i * 2] * window[j]
+        im[j] = b.samples[i * 2 + 1] * window[j]
+    }
+    audio.fft_radix2_inplace(mut re, mut im, NOISE_N)
+    (re, im)
+}

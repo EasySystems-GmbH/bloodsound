@@ -11,4 +11,5 @@ target/
 *.png
 .DS_Store
 assets/instruments/
+recordings/
 !docs/images/*.jpg
