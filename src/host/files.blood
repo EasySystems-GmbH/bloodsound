@@ -26,6 +26,38 @@ pub fn write_wav(path: str, buf: audio.Buffer, bits: u64) needs { std.sys.Fs } f
     write_file(path, move bytes)?
 }
 
+/// Writes 5.1 PCM with `bits` of 16 or 24. Channel order: left, right, centre, bass, rear left, rear right.
+pub fn write_surround_wav(path: str, samples: [f32], bits: u64) needs { std.sys.Fs } fails { Error } {
+    let width = bits / 8
+    let size = (samples.len * width).to_u32()
+    let w: Vec<u8> = []
+    w.reserve(68 + samples.len * width)
+    for c in [82u8, 73u8, 70u8, 70u8] { w.push(c) }
+    w.push_u32_le(size + 60u32)
+    for c in [87u8, 65u8, 86u8, 69u8, 102u8, 109u8, 116u8, 32u8] { w.push(c) }
+    w.push_u32_le(40u32)
+    // WAVE_FORMAT_EXTENSIBLE, which names the speakers.
+    w.push_u16_le(0xFFFEu16)
+    w.push_u16_le(6u16)
+    w.push_u32_le(audio.SR)
+    w.push_u32_le(audio.SR * 6u32 * width.to_u32())
+    w.push_u16_le((6 * width).to_u16())
+    w.push_u16_le(bits.to_u16())
+    w.push_u16_le(22u16)
+    w.push_u16_le(bits.to_u16())
+    w.push_u32_le(0x3Fu32)
+    for b in [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x10u8, 0u8, 0x80u8, 0u8, 0u8, 0xAAu8, 0u8, 0x38u8, 0x9Bu8, 0x71u8] { w.push(b) }
+    for c in [100u8, 97u8, 116u8, 97u8] { w.push(c) }
+    w.push_u32_le(size)
+    let full = ((1u64 << (bits - 1)) - 1).to_f64()
+    for x in samples {
+        if !std.f32.is_finite(x) { fail err(ErrorKind.Audio, "cannot encode '$path': non-finite audio") }
+        let v = (std.f64.round(std.num.clamp(x.to_f64(), -1.0, 1.0) * full).to_i64() & 0xFFFFFF).to_u32()
+        if bits == 24 { w.push_u24_le(v) } else { w.push_u16_le((v & 0xFFFFu32).to_u16()) }
+    }
+    write_file(path, move w)?
+}
+
 pub fn write_png(path: str, img: image.Image) needs { std.sys.Fs } fails { Error } {
     let bytes = try { image.png_encode(img)? } catch {
         _ => fail err(ErrorKind.Io, "cannot encode '$path' as PNG")

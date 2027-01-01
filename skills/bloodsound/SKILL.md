@@ -83,3 +83,11 @@ Set ramps and holds **before** writing parts: notes take their time when written
 ./scripts/bloodsound render star_spangled_banner slow.mp3 --set bpm=72 --set bright=0.3
 ./scripts/bloodsound render star_spangled_banner last.wav --section Banner
 ```
+
+## Surround
+
+```sh
+./scripts/bloodsound render round_the_room out.flac --surround --verify   # 5.1; also .m4a .ac3 .eac3 .wav
+```
+
+Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Bluetooth and AirPlay carry stereo only; soundbars on HDMI ARC want `.ac3`.

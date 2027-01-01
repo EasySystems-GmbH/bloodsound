@@ -14,12 +14,18 @@ pub struct BusOptions {
     /// Level drop on every `Mix.duck_on` hit, in dB (`0` off, `-8` audible pump).
     pub duck_db: f32 = 0.0
     pub duck_release_ms: f32 = 220.0
+    /// Position in the 5.1 mix. `.None` spreads the bus across the front as `pan` says.
+    pub place: Option<Place> = .None
 }
 
 pub struct Bus {
     pub name: str
-    /// Post-fader stereo at 48 kHz, covering `Mix.render_ns`.
+    /// Stereo at 48 kHz covering `Mix.render_ns`, after effects, width and gain but before `pan`.
     pub audio: audio.Buffer
+    pub pan: f32 = 0.0
+    pub place: Option<Place> = .None
+    /// Share sent to the room behind the listener in 5.1.
+    pub ambience: f32 = 0.0
     /// What was played, when the bus came from notes. Feeds `--notes` and the piano roll.
     pub notes: Vec<Note> = []
     /// Recorded drums: a stick on metal steps like a fault, so the click rule leaves this bus out.
@@ -91,7 +97,7 @@ pub fn Mix.insert_track(mut m: Mix, name: str, move tr: audio.sfx.Track, options
 /// Inserts any 48 kHz stereo buffer, padded or cut to the render length.
 pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOptions) {
     let b = m.processed(move buf, options)
-    m.buses.push(Bus { name: name.clone(), audio: move b })
+    m.buses.push(Bus { name: name.clone(), audio: move b, pan: options.pan, place: options.place, ambience: options.fx.reverb_mix })
 }
 
 /// Orders a recorded instrument as one bus. The piece stays a pure value: the host loads the
@@ -99,7 +105,7 @@ pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOpt
 pub fn Mix.play_recorded(mut m: Mix, name: str, notes: [Note], move map: SampleMap, pedal_ns: [u64], options: BusOptions) {
     let struck = map.one_shot
     let wanted = Recording { map: move map, pedal_ns: pedal_ns.to_vec(), options }
-    m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), struck, recording: .Some(move wanted) })
+    m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), struck, pan: options.pan, place: options.place, ambience: options.fx.reverb_mix, recording: .Some(move wanted) })
 }
 
 /// Fills the ordered bus at `index` from its loaded recordings.
@@ -119,17 +125,14 @@ priv fn Mix.processed(m: Mix, move buf: audio.Buffer, options: BusOptions) -> au
     while b.samples.len() < frames * 2 { b.samples.push(0.0) }
     options.fx.apply(mut b)
     let gain = audio.db_to_lin(options.gain_db)
-    let pan = std.num.clamp(options.pan, -1.0, 1.0)
-    let gl = gain * std.num.min(1.0, 1.0 - pan)
-    let gr = gain * std.num.min(1.0, 1.0 + pan)
     let width = std.num.clamp(options.width, 0.0, 2.0)
     for i in 0..frames {
         let l = b.samples[i * 2]
         let r = b.samples[i * 2 + 1]
         let mid = 0.5 * (l + r)
         let side = 0.5 * (l - r) * width
-        b.samples[i * 2] = (mid + side) * gl
-        b.samples[i * 2 + 1] = (mid - side) * gr
+        b.samples[i * 2] = (mid + side) * gain
+        b.samples[i * 2 + 1] = (mid - side) * gain
     }
     if options.duck_db < 0.0 { duck(mut b, m.ducks.view_of(), options) }
     b
@@ -179,11 +182,29 @@ pub fn Mix.sum(m: Mix) -> audio.Buffer {
     let out = audio.Buffer.silent(audio.SR, frames)
     if frames == 0 { return out }
     for b in m.buses {
+        let (gl, gr) = pan_gains(b.pan)
         for i in 0..b.audio.frames() {
             let d = (i % frames) * 2
-            out.samples[d] += b.audio.samples[i * 2]
-            out.samples[d + 1] += b.audio.samples[i * 2 + 1]
+            out.samples[d] += b.audio.samples[i * 2] * gl
+            out.samples[d + 1] += b.audio.samples[i * 2 + 1] * gr
         }
+    }
+    out
+}
+
+/// Stereo balance: the far side fades, the near side keeps its level.
+priv fn pan_gains(pan: f32) -> (f32, f32) {
+    let p = std.num.clamp(pan, -1.0, 1.0)
+    (std.num.min(1.0, 1.0 - p), std.num.min(1.0, 1.0 + p))
+}
+
+/// The bus as the stereo mix hears it.
+pub fn Bus.heard(b: Bus) -> audio.Buffer {
+    let (gl, gr) = pan_gains(b.pan)
+    let out = b.audio.clone()
+    for i in 0..out.frames() {
+        out.samples[i * 2] *= gl
+        out.samples[i * 2 + 1] *= gr
     }
     out
 }

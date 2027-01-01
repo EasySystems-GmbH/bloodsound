@@ -21,6 +21,8 @@ pub struct PieceCli {
     pub only: Vec<str>
     @cli.Command(long: "without", value_name: "BUS", help: "Mute a bus; repeatable")
     pub without: Vec<str>
+    @cli.Command(long: "surround", help: "Render and verify the 5.1 mix; stems and picture stay stereo")
+    pub surround: bool
     @cli.Command(long: "section", value_name: "NAME", help: "With --render, write just this section of the master")
     pub section: Option<str>
     @cli.Command(long: "bits", help: "WAV depth, 16 or 24", default: "24")
@@ -61,21 +63,34 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     if opts.notes { say(if opts.json { piece.notes_json() } else { piece.notes_text() })? }
     if opts.stems.is_some() || opts.verify || opts.render.is_some() || opts.picture.is_some() { perform_recordings(mut piece.mix)? }
     if opts.stems is .Some(dir) {
-        for b in piece.mix.buses { write_wav(std.path.join(dir, "${b.name}.wav"), b.audio, opts.bits)? }
+        for b in piece.mix.buses { write_wav(std.path.join(dir, "${b.name}.wav"), b.heard(), opts.bits)? }
     }
     let wants_master = opts.verify || opts.render.is_some() || opts.picture.is_some()
     if !wants_master {
         if !opts.notes && opts.stems.is_none() { fail err(ErrorKind.Cli, "nothing to do; try --verify, --render out.wav, --picture out.png, --notes or --params") }
         return 0u8
     }
+    if opts.surround && opts.section.is_some() { fail err(ErrorKind.Cli, "--section cuts the stereo master; leave out --surround") }
+    let wide: Option<Surround> = if opts.surround { .Some(piece.bounce_surround()) } else { .None }
+    if opts.surround && !opts.verify && opts.picture.is_none() {
+        if wide is .Some(s) { if opts.render is .Some(path) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } }
+        return 0u8
+    }
     let master = piece.bounce()
     if opts.render is .Some(path) {
-        let out = if opts.section is .Some(name) { excerpt(piece, master, name)? } else { master.clone() }
-        write_wav(path, out, opts.bits)?
+        if wide is .Some(s) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } else {
+            let out = if opts.section is .Some(name) { excerpt(piece, master, name)? } else { master.clone() }
+            write_wav(path, out, opts.bits)?
+        }
     }
     if opts.picture is .Some(path) { write_png(path, sound_picture(piece, master))? }
     if opts.verify {
         let v = inspect(piece, master)
+        if wide is .Some(s) {
+            let w = inspect_surround(piece, s)
+            say(if opts.json { "{\"stereo\":${v.to_json()},\"surround\":${w.to_json()}}" } else { "${v.to_text()}\n${w.to_text()}" })?
+            return if v.clean() && w.clean() { 0u8 } else { 1u8 }
+        }
         say(if opts.json { v.to_json() } else { v.to_text() })?
         return if v.clean() { 0u8 } else { 1u8 }
     }

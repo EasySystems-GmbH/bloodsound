@@ -1,0 +1,122 @@
+/// Two Pianos, a conversation in stereo. Original, 2027. One piano sits far left and speaks low and
+/// warm, the other far right, higher and quicker. They greet, chat, interrupt each other, fall out,
+/// make up and finish the tune together.
+namespace bloodsound.two_pianos
+
+priv struct Talk { sound: str, bpm: f64, apart: f64, room: f64 }
+
+/// What one pianist plays in a section: the speaking voice, and the chords that carry the pedal.
+priv struct Lines { voice: str, chords: str }
+
+priv const HELLO_LEFT: Lines = Lines {
+    voice: "mf D4:e E4:e G4:q A4:e B4:q. | D5:h. r:q | r:w | r:w | D4:e E4:e G4:q B4:e D5:q. | E5:q. D5:e A4:q r:q | r:w | r:w"
+    chords: "mp * [G2 D3 B3]:w | * [D3 A3]:h. * r:q | r:w | r:w | * [E2 B2 G3]:w | * [A2 G3 C4]:h. * r:q | r:w | r:w"
+}
+priv const HELLO_RIGHT: Lines = Lines {
+    voice: "r:w | r:w | mf r:e B5:e A5:e G5:e E5:q D5:q | E5:e D5:q. B4:q r:q | r:w | r:w | r:e C6:e B5:e A5:e F#5:q A5:q | G5:h. r:q"
+    chords: "r:w | r:w | mp * [C4 E4 G4]:w | * [G3 B3 D4]:h. * r:q | r:w | r:w | * [D4 F#4 C5]:w | * [G3 D4 B4]:h. * r:q"
+}
+
+priv const CHAT_LEFT: Lines = Lines {
+    voice: "mf G4:e A4:e B4:e D5:e B4:q r:q | r:w | A4:e B4:e C5:e E5:e D5:q r:q | r:w | C5:e B4:e A4:q r:h | D5:e C5:e B4:q r:h | E5:s D5:s E5:e' r:q E5:s D5:s E5:e' r:q | F#4:e A4:e D5:q r:h"
+    chords: "mp * [C3 G3 E4]:h. * r:q | r:w | * [B2 G3 D4]:h. * r:q | r:w | * [A2 E3 C4]:h * r:h | * [B2 F#3 D4]:h * r:h | [C3 G3]:q' r:q [C3 A3]:q' r:q | * [D3 A3]:h * r:h"
+}
+priv const CHAT_RIGHT: Lines = Lines {
+    voice: "r:w | mf D6:e B5:e A5:e G5:e A5:q r:q | r:w | E6:e D6:e B5:e G5:e E5:q r:q | r:h E6:e D6:e C6:q | r:h F#6:e E6:e D6:q | r:q G6:s F#6:s G6:e' r:q G6:s F#6:s G6:e' | r:h A5:e D6:e A5:q"
+    chords: "r:w | mp * [D4 A4]:h. * r:q | r:w | * [E4 G4 B4]:h. * r:q | r:h * [A3 E4 C5]:h | * r:h * [B3 F#4 D5]:h | * r:w | r:h * [D4 F#4 C5]:h"
+}
+
+priv const QUARREL_LEFT: Lines = Lines {
+    voice: "f E3:e' E3:e' G3:e B3:e E4:q.> D4:e | r:h. F#3:e G3:e | A3:e> C4:e E4:e A4:e G4:q> F#4:q | r:h F#3:e' r:e F#3:e' r:e | ff [E3 B3 E4]:q> r:q [F#3 C4 D#4]:q> r:q | [G3 B3 E4]:e> r:e [G3 C#4 E4]:e> r:e [A3 C4 F#4]:e> r:e [B3 D#4 A4]:e> r:e | [C3 F#3 C4]:h.> r:q | r:w"
+    chords: "mf * [E2 B2]:h. * r:q | r:w | * [A2 E3]:h * [B2 F#3]:h | * r:h B2:e' r:e B2:e' r:e | f E2:q> r:q F#2:q> r:q | G2:e' r:e G2:e' r:e A2:e' r:e B2:e' r:e | * C2:h.> r:q | r:h * r:h"
+}
+priv const QUARREL_RIGHT: Lines = Lines {
+    voice: "r:h. f B5:e' B5:e' | E6:q.> D6:e B5:e G5:e F#5:q | r:h [E5 A5]:e' r:e [D#5 A5]:e' r:e | B5:e> A5:e F#5:e D#5:e B4:q B5:q> | ff r:q [E5 G5 B5]:q> r:q [D#5 A5 B5]:q> | r:e [B5 E6]:e> r:e [A#5 E6]:e> r:e [C6 F#6]:e> r:e [B5 D#6]:e> | [A5 D#6 A6]:h.> r:q | r:w"
+    chords: "* r:w | mf * [E4 G4 B4]:h * [D#4 F#4 B4]:h | * r:w | * [B3 D#4 A4]:h. * r:q | r:w | r:w | f * [D#4 F#4]:h.> r:q | r:h * r:h"
+}
+
+priv const SORRY_LEFT: Lines = Lines {
+    voice: "p D4:e E4:e G4:q A4:e B4:q. | D5:h. r:q | r:w | r:w | E4:e G4:e B4:q r:h | C5:e B4:e A4:q r:h | mp F#4:q A4:q C5:h | D5:h r:h"
+    chords: "pp * [G2 D3 B3]:w | * [D3 A3]:w | * r:w | r:w | p * [E2 B2 G3]:w | * [A2 E3 C4]:w | mp * [D3 A3]:w | * [D2 D3]:w"
+}
+priv const SORRY_RIGHT: Lines = Lines {
+    voice: "r:w | r:w | pp r:q B5:q A5:q G5:q | p E5:q. D5:e B4:h | r:h D6:e B5:e G5:q | r:h C6:e B5:e A5:q | mp A5:q C6:q D6:h | r:q F#6:e E6:e D6:h"
+    chords: "r:w | r:w | pp * [C4 E4 G4]:w | * [G3 B3 D4]:h. * r:q | r:w | r:w | p * [F#4 A4]:w | * [F#4 C5]:w"
+}
+
+priv const TOGETHER_LEFT: Lines = Lines {
+    voice: "mp G2:e D3:e G3:e B3:e D4:e B3:e G3:e D3:e | F#2:e D3:e F#3:e A3:e D4:e A3:e F#3:e D3:e | C3:e G3:e C4:e E4:e G4:e E4:e C4:e G3:e | D3:e A3:e D4:e F#4:e A4:e F#4:e D4:e A3:e | f D4:e E4:e G4:q A4:e B4:q. | D5:h. B4:q | E5:e D5:e B4:e G4:e A4:q C5:q | B4:q. A4:e G4:h | ff D4:e E4:e G4:q A4:e B4:q. | D5:w"
+    chords: "* r:w | * r:w | * r:w | * r:w | mf * [E2 B2]:w | * [B2 F#3]:w | * [C3 G3]:h * [D3 A3]:h | * [G2 D3]:w | f * [C2 C3 G3]:w | * [D2 D3 A3]:w"
+}
+priv const TOGETHER_RIGHT: Lines = Lines {
+    voice: "f D5:e E5:e G5:q A5:e B5:q. | D6:h. B5:q | C6:e B5:e A5:e G5:e E5:q G5:q | F#5:q. G5:e A5:h | mp B5:e G5:e E5:e G5:e B5:e E6:e B5:e G5:e | D6:e B5:e F#5:e B5:e D6:e F#6:e D6:e B5:e | G5:e C6:e E6:e C6:e A5:e D6:e F#6:e D6:e | G6:e D6:e B5:e D6:e G5:h | ff D6:e E6:e G6:q A6:e B6:q. | [D6 A6]:w"
+    chords: "mp * [D4 B4]:w | * [F#4 A4]:w | * [E4 C5]:w | * [D4 C5]:w | * r:w | * r:w | * r:h * r:h | * r:w | f * [E4 G4 C5]:w | * [D4 F#4 C5]:w"
+}
+
+priv const BYE_LEFT: Lines = Lines {
+    voice: "mp B4:e A4:e G4:q r:h | p D4:q r:h. | pp B3:w | r:w"
+    chords: "p * [G2 D3 B3]:w | r:w | pp * [G2 D3]:w | r:w"
+}
+priv const BYE_RIGHT: Lines = Lines {
+    voice: "r:h mp B5:e A5:e G5:q | r:q p D6:q r:h | pp [B5 D6 G6]:w | r:w"
+    chords: "* r:h p [G4 D5]:h | r:w | pp * [D5 G5]:w | r:w"
+}
+
+/// One pianist, two hands.
+priv struct Pianist { voice: bloodsound.Part, chords: bloodsound.Part }
+
+priv fn pianist(form: bloodsound.Form, lines: [Lines], seed: u64) -> Pianist fails { bloodsound.Error } {
+    let p = Pianist { voice: bloodsound.Part.new(), chords: bloodsound.Part.new() }
+    for i in 0..lines.len {
+        let bar = form.sections[i].span.first
+        p.voice.write(form, bar, lines[i].voice)?
+        p.chords.write(form, bar, lines[i].chords)?
+    }
+    p.voice.humanize(9.0, 0.03, seed)
+    p.chords.humanize(9.0, 0.03, seed + 1)
+    p
+}
+
+priv fn Talk.seat(c: Talk, mut mix: bloodsound.Mix, side: str, p: Pianist, bright: f32, pan: f64) {
+    let fx = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.8 }
+    let pedal = p.chords.pedal_ns.view_of()
+    for (hand, notes, gain_db) in [("voice", p.voice.notes.clone(), 0.0f32), ("chords", p.chords.notes.clone(), -2.0f32)] {
+        let on = bloodsound.BusOptions { fx, gain_db, pan: (pan * c.apart).to_f32(), width: 0.5 }
+        let name = "$side $hand"
+        if c.sound == "recorded" { mix.play_recorded(name, notes.view_of(), bloodsound.grand_map(), pedal, on) }
+        else { mix.play(name, notes.view_of(), bloodsound.Piano { bright, pedal_ns: pedal.to_vec() }, on) }
+    }
+}
+
+impl bloodsound.Composer for Talk {
+    fn bind(mut p: bloodsound.PieceParams) -> Talk fails { bloodsound.Error } {
+        Talk {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 100.0, min: 60.0, max: 150.0, help: "Quarter notes per minute" })?
+            apart: p.float(bloodsound.FloatParam { name: "apart", initial: 0.85, min: 0.0, max: 1.0, help: "How far the pianos sit from the middle" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.14, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Talk) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        for (name, bars) in [("Hello", 8u32), ("Chat", 8u32), ("Quarrel", 8u32), ("Sorry", 8u32), ("Together", 10u32), ("Goodbye", 4u32)] {
+            let _ = form.push(name, bars)
+        }
+        form.ramp((17u32, 1.0), (22u32, 1.0), c.bpm * 1.18)
+        form.ramp((24u32, 1.0), (25u32, 1.0), c.bpm * 0.84)
+        form.ramp((31u32, 1.0), (33u32, 1.0), c.bpm)
+        form.ramp((42u32, 1.0), (45u32, 1.0), c.bpm * 0.72)
+
+        let left = pianist(form, [HELLO_LEFT, CHAT_LEFT, QUARREL_LEFT, SORRY_LEFT, TOGETHER_LEFT, BYE_LEFT], 31)?
+        let right = pianist(form, [HELLO_RIGHT, CHAT_RIGHT, QUARREL_RIGHT, SORRY_RIGHT, TOGETHER_RIGHT, BYE_RIGHT], 41)?
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        c.seat(mut mix, "left", left, 0.45, -1.0)
+        c.seat(mut mix, "right", right, 0.75, 1.0)
+        bloodsound.Piece { title: "Two Pianos", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Talk>(std.os.args()) }
+}

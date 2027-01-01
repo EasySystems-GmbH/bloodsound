@@ -1,0 +1,45 @@
+/// What the verifier says about a 5.1 master.
+namespace bloodsound
+
+pub struct SurroundReport {
+    pub lufs: f32
+    pub true_peak_dbtp: f32
+    /// Channel levels in dBFS: left, right, centre, bass, rear left, rear right.
+    pub levels: Vec<f32>
+    pub findings: Vec<str>
+}
+
+pub fn inspect_surround(piece: Piece, master: Surround) -> SurroundReport {
+    let r = SurroundReport { lufs: master.lufs(), true_peak_dbtp: master.true_peak_dbtp(), levels: [], findings: [] }
+    for c in 0..SURROUND_CHANNELS { r.levels.push(master.level_db(c)) }
+    let t = piece.target
+    if !(piece.kind is .Effect) && !((r.lufs - t.lufs).abs() <= t.tolerance_lu) {
+        r.findings.push("surround_loudness: ${audio.fmt_fixed(r.lufs, 1u32)} LUFS, target ${audio.fmt_fixed(t.lufs, 1u32)}. Fix: lower the loudest transient bus or Target.lufs.")
+    }
+    if r.true_peak_dbtp > t.ceiling_dbtp + 0.1 {
+        r.findings.push("surround_peak: ${audio.fmt_fixed(r.true_peak_dbtp, 1u32)} dBTP is over the ceiling. Fix: master once, after every bus is placed.")
+    }
+    r
+}
+
+pub fn SurroundReport.clean(r: SurroundReport) -> bool { r.findings.is_empty() }
+
+pub fn SurroundReport.to_text(r: SurroundReport) -> str {
+    let out = "Surround 5.1  ${audio.fmt_fixed(r.lufs, 1u32)} LUFS  ${audio.fmt_fixed(r.true_peak_dbtp, 1u32)} dBTP  "
+    for (name, c) in [("L", 0u64), ("R", 1u64), ("C", 2u64), ("LFE", 3u64), ("Ls", 4u64), ("Rs", 5u64)] {
+        out = "$out $name ${audio.fmt_fixed(r.levels[c], 1u32)}"
+    }
+    for f in r.findings { out = "$out\nERROR $f" }
+    "$out\n${if r.clean() { "CLEAN" } else { "NOT CLEAN" }}"
+}
+
+pub fn SurroundReport.to_json(r: SurroundReport) -> str {
+    let levels: Vec<str> = []
+    for l in r.levels { levels.push(audio.fmt_fixed(l, 1u32)) }
+    "{\"clean\":${r.clean()},\"integrated_lufs\":${audio.fmt_fixed(r.lufs, 2u32)},\"true_peak_dbtp\":${audio.fmt_fixed(r.true_peak_dbtp, 2u32)},\"levels_db\":[${std.text.join(levels, ",")}]}"
+}
+
+test "surround report: a master off its target is not clean" {
+    let p = Piece { title: "t", form: Form.meter(120.0, 4u32), mix: Mix.new(1_000_000_000) }
+    assert !inspect_surround(p, p.bounce_surround()).clean()
+}

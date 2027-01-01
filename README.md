@@ -41,6 +41,9 @@ Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix
 | [happy_birthday](src/examples/flagship/happy_birthday.blood) | Recorded grand piano, the shortest complete arrangement |
 | [star_spangled_orchestra](src/examples/flagship/star_spangled_orchestra.blood) | The anthem for ten orchestra parts, from solo horn to tutti |
 | [easymedia_jingle](src/examples/flagship/easymedia_jingle.blood) | Seven-second sound logo on the notes E A E D A, `--set style=lounge` or `modern` |
+| [two_pianos](src/examples/flagship/two_pianos.blood) | A conversation between two pianos, far left and far right |
+| [round_the_room](src/examples/flagship/round_the_room.blood) | Frère Jacques as a round from four corners, made for 5.1 |
+| [speaker_check](src/examples/sfx/speaker_check.blood) | Names every 5.1 speaker by its number of strokes |
 | [when_the_saints](src/examples/flagship/when_the_saints.blood) | Recorded swing trio: grand piano, walking bass and a drum kit with fills |
 | [music_box](src/examples/studies/music_box.blood) | An instrument built inside the piece |
 | [night_loop](src/examples/studies/night_loop.blood) | Drums, bass, pad and pluck in a seamless loop |

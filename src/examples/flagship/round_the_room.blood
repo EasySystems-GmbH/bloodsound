@@ -1,0 +1,79 @@
+/// Frère Jacques as a round for 5.1 surround. Traditional French, 18th century, public domain. Bells
+/// walk around the room once, then four voices enter one after the other from its four corners.
+namespace bloodsound.round_the_room
+
+priv struct Round { sound: str, bpm: f64, hall: f64 }
+
+priv const TUNE: str =
+    "F4:q G4:q A4:q F4:q | F4:q G4:q A4:q F4:q | A4:q Bb4:q C5:h | A4:q Bb4:q C5:h | C5:e D5:e C5:e Bb4:e A4:q F4:q | C5:e D5:e C5:e Bb4:e A4:q F4:q | F4:q C4:q F4:h | F4:q C4:q F4:h"
+priv const TUNE_HIGH: str =
+    "F5:q G5:q A5:q F5:q | F5:q G5:q A5:q F5:q | A5:q Bb5:q C6:h | A5:q Bb5:q C6:h | C6:e D6:e C6:e Bb5:e A5:q F5:q | C6:e D6:e C6:e Bb5:e A5:q F5:q | F5:q C5:q F5:h | F5:q C5:q F5:h"
+priv const TUNE_LOW: str =
+    "F3:q G3:q A3:q F3:q | F3:q G3:q A3:q F3:q | A3:q Bb3:q C4:h | A3:q Bb3:q C4:h | C4:e D4:e C4:e Bb3:e A3:q F3:q | C4:e D4:e C4:e Bb3:e A3:q F3:q | F3:q C3:q F3:h | F3:q C3:q F3:h"
+
+impl bloodsound.Composer for Round {
+    fn bind(mut p: bloodsound.PieceParams) -> Round fails { bloodsound.Error } {
+        Round {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 116.0, min: 70.0, max: 160.0, help: "Quarter notes per minute" })?
+            hall: p.float(bloodsound.FloatParam { name: "hall", initial: 0.18, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Round) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let _ = form.push("Walk", 4u32)
+        let _ = form.push("Round", 22u32)
+        let _ = form.push("Together", 2u32)
+        form.ramp((25u32, 1.0), (27u32, 1.0), c.bpm * 0.8)
+
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let fx = bloodsound.Fx { reverb_mix: c.hall.to_f32(), reverb_s: 2.0 }
+        // One bell per beat and per corner: front left, front right, rear right, rear left.
+        for (name, beat, angle, pan) in [("bell FL", 0u64, -30.0f64, -0.8f32), ("bell FR", 1u64, 30.0f64, 0.8f32), ("bell RR", 2u64, 110.0f64, 0.4f32), ("bell RL", 3u64, -110.0f64, -0.4f32)] {
+            let bell = bloodsound.Part.new()
+            let pitch = ["F5", "A5", "C6", "F6"]
+            let bar = ""
+            for i in 0..4 { bar = if i == beat { "$bar ${pitch[i]}:q" } else { "$bar r:q" } }
+            bell.write(form, 1, "f $bar | $bar | $bar | $bar")?
+            let last = ""
+            for i in 0..4 { last = if i == beat { "$last ${pitch[i]}:e" } else { "$last r:e" } }
+            bell.write(form, 28, "mf $last r:h")?
+            mix.play(name, bell.notes.view_of(), bloodsound.Mallet { bright: 0.5 }, bloodsound.BusOptions { fx, gain_db: -3.0, pan, place: .Some(bloodsound.Place { angle, spread: 0.0 }) })
+        }
+        let voices = [
+            Voice { name: "violins", bar: 5u32, tune: TUNE, last: "[F4 A4]:w", angle: -30.0, pan: -0.8, gain_db: 0.0 }
+            Voice { name: "flute", bar: 7u32, tune: TUNE_HIGH, last: "C6:w", angle: 30.0, pan: 0.8, gain_db: -2.0 }
+            Voice { name: "clarinet", bar: 9u32, tune: TUNE, last: "C5:w", angle: 110.0, pan: 0.45, gain_db: 0.0 }
+            Voice { name: "horn", bar: 11u32, tune: TUNE_LOW, last: "F3:w", angle: -110.0, pan: -0.45, gain_db: 1.0 }
+        ]
+        for v in voices {
+            let p = bloodsound.Part.new()
+            p.gate = 0.97
+            p.write(form, v.bar, "f ${v.tune}")?
+            p.write(form, v.bar + 8u32, "mf ${v.tune}")?
+            p.write(form, 27, "f ${v.last} | r:w")?
+            p.humanize(7.0, 0.02, v.bar.to_u64())
+            let on = bloodsound.BusOptions { fx, gain_db: v.gain_db, pan: v.pan, place: .Some(bloodsound.Place { angle: v.angle, spread: 8.0 }) }
+            let map = if v.name == "violins" { bloodsound.violins_map() } else if v.name == "flute" { bloodsound.flute_map() }
+                else if v.name == "clarinet" { bloodsound.clarinet_map() } else { bloodsound.horn_map() }
+            c.seat(mut mix, v.name, p, move map, on)
+        }
+        let bass = bloodsound.Part.new()
+        for bar in 5u32..27u32 { bass.write(form, bar, if bar % 2u32 == 1u32 { "mf F2:q r:q C2:q r:q" } else { "mf F2:q r:q C2:q E2:q" })? }
+        bass.write(form, 27, "f F1:w | r:w")?
+        c.seat(mut mix, "bass", bass, bloodsound.double_bass_map(), bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.04 }, gain_db: 0.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 20.0, lfe: 2.0 }) })
+        bloodsound.Piece { title: "Round the Room", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+priv struct Voice { name: str, bar: u32, tune: str, last: str, angle: f64, pan: f32, gain_db: f32 }
+
+priv fn Round.seat(c: Round, mut mix: bloodsound.Mix, name: str, p: bloodsound.Part, move map: bloodsound.SampleMap, on: bloodsound.BusOptions) {
+    if c.sound == "recorded" { mix.play_recorded(name, p.notes.view_of(), move map, [], on) }
+    else { mix.play(name, p.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_lead() }, on) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Round>(std.os.args()) }
+}

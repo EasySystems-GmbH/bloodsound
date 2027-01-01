@@ -1,0 +1,49 @@
+/// Speaker check for 5.1. Count the strokes: one is front left, two centre, three front right, four rear
+/// right, five rear left. Then a deep tone from the subwoofer alone, and a bell that walks once around you.
+namespace bloodsound.speaker_check
+
+@derive(Copy)
+priv struct Check { level: f64 }
+
+impl bloodsound.Composer for Check {
+    fn bind(mut p: bloodsound.PieceParams) -> Check fails { bloodsound.Error } {
+        Check { level: p.float(bloodsound.FloatParam { name: "bass", initial: 4.0, min: 0.0, max: 8.0, help: "Level of the subwoofer tone" })? }
+    }
+
+    fn compose(c: Check) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(80.0, 4u32)
+        for name in ["Front left", "Centre", "Front right", "Rear right", "Rear left", "Subwoofer"] { let _ = form.push(name, 1u32) }
+        let _ = form.push("Circle", 2u32)
+        let _ = form.push("Ring out", 1u32)
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let bell = bloodsound.Mallet { bright: 0.6 }
+        let angles: [f64; 5] = [-30.0, 0.0, 30.0, 110.0, -110.0]
+        let names = ["front left", "centre", "front right", "rear right", "rear left"]
+        for i in 0..5 {
+            let strokes = bloodsound.Part.new()
+            let bar = "f"
+            for k in 0..8 { bar = if k <= i { "$bar A4:e" } else { "$bar r:e" } }
+            strokes.write(form, i.to_u32() + 1u32, bar)?
+            let pan = std.num.clamp(angles[i] / 40.0, -0.9, 0.9).to_f32()
+            mix.play(names[i], strokes.notes.view_of(), bell, bloodsound.BusOptions { pan, place: .Some(bloodsound.Place { angle: angles[i], spread: 0.0 }) })
+        }
+        let deep = bloodsound.Part.new()
+        deep.write(form, 6, "f A1:h. r:q")?
+        mix.play("subwoofer", deep.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, bloodsound.BusOptions { place: .Some(bloodsound.Place { angle: 0.0, lfe: c.level.to_f32(), mains: 0.0 }) })
+        // Sixteen steps of 22.5 degrees, clockwise from straight ahead.
+        for i in 0..16 {
+            let step = bloodsound.Part.new()
+            let bar = "f"
+            for k in 0..8 { bar = if k == i % 8 { "$bar E5:e" } else { "$bar r:e" } }
+            step.write(form, 7u32 + (i / 8).to_u32(), bar)?
+            let angle = i.to_f64() * 22.5
+            let pan = (std.f64.sin(angle / 180.0 * std.f64.PI) * 0.9).to_f32()
+            mix.play("step ${i + 1}", step.notes.view_of(), bell, bloodsound.BusOptions { pan, gain_db: -2.0, place: .Some(bloodsound.Place { angle, spread: 0.0 }) })
+        }
+        bloodsound.Piece { title: "Speaker Check", kind: bloodsound.PieceKind.Effect, form, mix, target: bloodsound.Target { ceiling_dbtp: -6.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Check>(std.os.args()) }
+}

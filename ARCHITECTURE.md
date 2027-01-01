@@ -40,6 +40,8 @@ Recorded instruments work in two steps, because a piece may not touch files. `Mi
 
 Bowed and blown instruments set `SampleMap.sustained`. Their recordings differ by 20 dB or more between layers, so each is measured and brought to one level, and velocity alone sets the loudness. A note starts where the tone has reached half its level, because soft bows swell for seconds, and loops with a crossfade when it is longer than the recording. There is no true legato: notes overlap by their release.
 
+Every piece also has a 5.1 mix (`--surround`). A bus keeps its stereo signal before panning, so the two mixes place it independently: stereo by `pan`, surround by `BusOptions.place`, or across the front speakers when no place is given. Neighbouring speakers share a source at equal power. The reverb share of each bus also feeds a later, darker hall in the rear speakers. Loudness follows BS.1770 over all channels, and one limiter turns them down together so nothing moves in the room. There is no Atmos and no headphone (binaural) rendering.
+
 The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
 
 ## What is not modelled

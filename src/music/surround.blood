@@ -1,0 +1,205 @@
+/// 5.1 surround: places buses around the listener and masters six channels together. Every piece has a
+/// 5.1 mix without extra work; `BusOptions.place` moves a bus off the front.
+namespace bloodsound
+
+/// Where a bus sits around the listener.
+@derive(Copy)
+pub struct Place {
+    /// Degrees: `0` ahead, `30` the right front speaker, `110` the right rear one, `180` behind, negative to the left.
+    pub angle: f64
+    /// Distance of its left and right channel from `angle`, in degrees.
+    pub spread: f64 = 12.0
+    /// Level in the bass channel, which carries only what lies below 90 Hz.
+    pub lfe: f32 = 0.0
+    /// Level in the five main speakers; `0` leaves the bass channel alone.
+    pub mains: f32 = 1.0
+}
+
+/// Interleaved left, right, centre, bass (LFE), rear left, rear right at 48 kHz.
+pub struct Surround { pub samples: Vec<f32> }
+
+pub const SURROUND_CHANNELS: u64 = 6
+
+pub fn Surround.frames(s: Surround) -> u64 { s.samples.len() / SURROUND_CHANNELS }
+
+/// Equal-power gains between the two speakers next to `angle`.
+priv fn speaker_gains(angle: f64) -> [f32; 6] {
+    let ring: [(f64, u64); 6] = [(-110.0f64, 4), (-30.0f64, 0), (0.0f64, 2), (30.0f64, 1), (110.0f64, 5), (250.0f64, 4)]
+    let a = angle
+    while a < -110.0 { a += 360.0 }
+    while a >= 250.0 { a -= 360.0 }
+    let out: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    for i in 0..5 {
+        let (from, near) = ring[i]
+        let (to, far) = ring[i + 1]
+        if a < from || a >= to { continue }
+        let t = (a - from) / (to - from) * std.f64.PI * 0.5
+        out[near] = std.f64.cos(t).to_f32()
+        out[far] = std.f64.sin(t).to_f32()
+    }
+    out
+}
+
+/// Angles of a bus's left and right channel.
+priv fn bus_angles(b: Bus) -> (f64, f64) {
+    if b.place is .Some(p) { return (p.angle - p.spread, p.angle + p.spread) }
+    let pan = std.num.clamp(b.pan, -1.0, 1.0).to_f64()
+    (-30.0 + 60.0 * std.num.max(pan, 0.0), 30.0 + 60.0 * std.num.min(pan, 0.0))
+}
+
+/// Sums the buses into 5.1, folding a loop tail onto the head. Unmastered.
+pub fn Mix.sum_surround(m: Mix) -> Surround {
+    let frames = audio.ns_to_frame(m.dur_ns, audio.SR)
+    let long = audio.ns_to_frame(m.render_ns(), audio.SR)
+    let out: Vec<f32> = Vec.filled(frames * SURROUND_CHANNELS, 0.0)
+    if frames == 0 { return Surround { samples: out } }
+    let room = audio.Buffer.silent(audio.SR, long)
+    let bass: Vec<f32> = Vec.filled(long, 0.0)
+    for b in m.buses {
+        let (left, right) = bus_angles(b)
+        let gl = speaker_gains(left)
+        let gr = speaker_gains(right)
+        let (lfe, mains) = if b.place is .Some(p) { (p.lfe, p.mains) } else { (0.0f32, 1.0f32) }
+        for i in 0..std.num.min(b.audio.frames(), long) {
+            let l = b.audio.samples[i * 2]
+            let r = b.audio.samples[i * 2 + 1]
+            let d = (i % frames) * SURROUND_CHANNELS
+            for c in 0..SURROUND_CHANNELS { out[d + c] += (l * gl[c] + r * gr[c]) * mains }
+            room.samples[i * 2] += l * b.ambience
+            room.samples[i * 2 + 1] += r * b.ambience
+            bass[i] += (l + r) * 0.5 * lfe
+        }
+    }
+    // The hall behind the listener arrives later and darker than the one in front.
+    let hall = audio.HouseholderFdnReverb.new(2.2, 32.0, 0.6)
+    let low = audio.CytomicSvf.new(90.0, 0.707)
+    let lower = audio.CytomicSvf.new(90.0, 0.707)
+    for i in 0..long {
+        let (l, r) = hall.step(room.samples[i * 2], room.samples[i * 2 + 1], (i & 63) == 0)
+        let d = (i % frames) * SURROUND_CHANNELS
+        out[d + 4] += l * 0.8
+        out[d + 5] += r * 0.8
+        out[d + 3] += lower.step(audio.SvfMode.LowPass, low.step(audio.SvfMode.LowPass, bass[i]))
+    }
+    Surround { samples: out }
+}
+
+/// Integrated loudness of all channels after ITU-R BS.1770: rear channels count 1.5 dB more, the bass channel not at all.
+pub fn Surround.lufs(s: Surround) -> f32 {
+    let weights: [f64; 6] = [1.0f64, 1.0f64, 1.0f64, 0.0f64, 1.41f64, 1.41f64]
+    let hop: u64 = 4_800
+    let energy: Vec<f64> = Vec.filled(s.frames() / hop, 0.0)
+    for c in 0..SURROUND_CHANNELS {
+        if weights[c] == 0.0 { continue }
+        let shelf = audio.k_weight_stage1(audio.SR)
+        let high = audio.k_weight_stage2(audio.SR)
+        for i in 0..energy.len() * hop {
+            let x = high.step(shelf.step(s.samples[i * SURROUND_CHANNELS + c].to_f64()))
+            energy[i / hop] += x * x * weights[c] / hop.to_f64()
+        }
+    }
+    let blocks: Vec<f64> = []
+    for i in 3..std.num.max(energy.len(), 3) { blocks.push((energy[i] + energy[i - 1] + energy[i - 2] + energy[i - 3]) / 4.0) }
+    let quiet = gated_mean(blocks.view_of(), std.f64.pow(10.0, (-70.0 + 0.691) / 10.0))
+    let mean = gated_mean(blocks.view_of(), quiet * 0.1)
+    if mean > 0.0 { (-0.691 + 10.0 * std.f64.log10(mean)).to_f32() } else { -120.0 }
+}
+
+priv fn gated_mean(blocks: [f64], floor: f64) -> f64 {
+    let sum: f64 = 0.0
+    let n: u64 = 0
+    for e in blocks { if e > floor { sum += e; n += 1 } }
+    sum / std.num.max(n, 1).to_f64()
+}
+
+/// Highest inter-sample peak of any channel, in dBTP.
+pub fn Surround.true_peak_dbtp(s: Surround) -> f32 {
+    let top: f32 = -120.0
+    for pair in 0..3 {
+        let b = audio.Buffer.silent(audio.SR, s.frames())
+        for i in 0..s.frames() {
+            b.samples[i * 2] = s.samples[i * SURROUND_CHANNELS + pair * 2]
+            b.samples[i * 2 + 1] = s.samples[i * SURROUND_CHANNELS + pair * 2 + 1]
+        }
+        top = std.num.max(top, audio.analyze_qa(b, -18.0, 100.0, 0.0).true_peak_dbtp)
+    }
+    top
+}
+
+/// Level of one channel in dBFS.
+pub fn Surround.level_db(s: Surround, channel: u64) -> f32 {
+    let sum: f64 = 0.0
+    for i in 0..s.frames() { let x = s.samples[i * SURROUND_CHANNELS + channel].to_f64(); sum += x * x }
+    (10.0 * std.f64.log10(std.num.max(sum / std.num.max(s.frames(), 1).to_f64(), 1.0e-12))).to_f32()
+}
+
+priv fn Surround.scale(mut s: Surround, gain: f32) { for i in 0..s.samples.len() { s.samples[i] *= gain } }
+
+/// Turns all channels down together around peaks, so nothing moves in the room.
+priv fn Surround.limit(mut s: Surround, ceiling: f32) {
+    let n = s.frames()
+    let g: Vec<f32> = Vec.filled(n, 1.0)
+    for i in 0..n {
+        let peak: f32 = 0.0
+        for c in 0..SURROUND_CHANNELS { peak = std.num.max(peak, s.samples[i * SURROUND_CHANNELS + c].abs()) }
+        if peak > ceiling { g[i] = ceiling / peak }
+    }
+    // 5 ms to duck ahead of a peak, 150 ms to come back.
+    for k in 1..std.num.max(n, 1) { let i = n - 1 - k; g[i] = std.num.min(g[i], g[i + 1] + 1.0 / 240.0) }
+    for i in 1..std.num.max(n, 1) { g[i] = std.num.min(g[i], g[i - 1] + 1.0 / 7_200.0) }
+    for i in 0..n { for c in 0..SURROUND_CHANNELS { s.samples[i * SURROUND_CHANNELS + c] *= g[i] } }
+}
+
+/// The delivered 5.1 master, at the same loudness target as the stereo one.
+pub fn Piece.bounce_surround(p: Piece) -> Surround {
+    let s = p.mix.sum_surround()
+    let n = s.frames()
+    if !(p.kind is .Loop) {
+        for i in 0..std.num.min(n, 576) {
+            let head = std.num.min(i.to_f32() / 48.0, 1.0)
+            let tail = i.to_f32() / 576.0
+            for c in 0..SURROUND_CHANNELS {
+                s.samples[i * SURROUND_CHANNELS + c] *= head
+                s.samples[(n - 1 - i) * SURROUND_CHANNELS + c] *= tail
+            }
+        }
+    }
+    let ceiling = audio.db_to_lin(p.target.ceiling_dbtp - 0.3)
+    if p.kind is .Effect {
+        s.scale(audio.db_to_lin(p.target.ceiling_dbtp - s.true_peak_dbtp()))
+        return s
+    }
+    // Never amplify silence up to the target.
+    if s.lufs() < -70.0 { return s }
+    // The second pass makes up for what the limiter took.
+    for _ in 0..2 {
+        s.scale(audio.db_to_lin(p.target.lufs - s.lufs()))
+        s.limit(ceiling)
+    }
+    let over = s.true_peak_dbtp() - p.target.ceiling_dbtp
+    if over > 0.0 { s.scale(audio.db_to_lin(-over)) }
+    s
+}
+
+test "surround: speakers, phantom positions and the seam behind the listener" {
+    assert speaker_gains(-30.0)[0] > 0.999 && speaker_gains(30.0)[1] > 0.999 && speaker_gains(0.0)[2] > 0.999
+    assert speaker_gains(-110.0)[4] > 0.999 && speaker_gains(110.0)[5] > 0.999
+    let back = speaker_gains(180.0)
+    assert (back[4] - 0.7071).abs() < 0.001 && (back[5] - 0.7071).abs() < 0.001
+    let wrapped = speaker_gains(-180.0)
+    assert (wrapped[4] - back[4]).abs() < 0.001
+}
+
+test "surround: a placed bus sounds only from its speaker, at the target loudness" {
+    let tone = audio.Buffer.silent(audio.SR, 96_000)
+    for i in 0..96_000 {
+        let x = 0.05 * std.f64.sin(i.to_f64() * 997.0 * 2.0 * std.f64.PI / 48_000.0).to_f32()
+        tone.samples[i * 2] = x
+        tone.samples[i * 2 + 1] = x
+    }
+    let mix = Mix.new(2_000_000_000)
+    mix.insert("behind", move tone, BusOptions { place: .Some(Place { angle: 110.0, spread: 0.0 }) })
+    let s = Piece { title: "t", form: Form.meter(120.0, 4u32), mix, target: Target { lufs: -20.0 } }.bounce_surround()
+    assert (s.lufs() + 20.0).abs() < 0.3
+    assert s.level_db(5) > -30.0 && s.level_db(0) < -100.0 && s.level_db(4) < -100.0
+}

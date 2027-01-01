@@ -98,7 +98,7 @@ pub fn inspect(piece: Piece, master: audio.Buffer) -> Verdict {
     let v = Verdict { title: piece.title.clone(), qa, buses: [], sections: [], findings: [] }
     let frames = master.frames()
     for b in piece.mix.buses {
-        v.buses.push(Reading { name: b.name.clone(), start_ms: 0, end_ms: qa.duration_ms, tone: Tone.measure(b.audio, 0, b.audio.frames()) })
+        v.buses.push(Reading { name: b.name.clone(), start_ms: 0, end_ms: qa.duration_ms, tone: Tone.measure(b.heard(), 0, b.audio.frames()) })
     }
     for s in piece.form.sections {
         let from = piece.form.start_ns(s.span)

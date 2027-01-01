@@ -17,7 +17,8 @@ usage: bloodsound <command>
   list                       list the pieces
   catalog <words>            search instruments, effects and helpers by name or contract
   verify <piece> [flags]     build, measure, print findings; exits 1 unless CLEAN
-  render <piece> [FILE]      write the master (.wav, or .mp3/.m4a/.flac through ffmpeg)
+  render <piece> [FILE]      write the master (.wav, or .mp3/.m4a/.flac/.ac3/.eac3 through ffmpeg);
+                             --surround writes 5.1
   play <piece>               render and play it
   picture <piece> [FILE]     draw waveform, spectrogram, piano roll and bus activity
   notes <piece>              print every written note with bar, beat, pitch and velocity
@@ -66,17 +67,23 @@ render() {
   local piece="$1" out="$2"; shift 2
   case "$out" in
     *.wav) run_piece "$piece" --render "$out" "$@" ;;
-    *.mp3|*.m4a|*.flac)
+    *.mp3|*.m4a|*.flac|*.ac3|*.eac3)
+      local wide=""; [[ " $* " == *" --surround "* ]] && wide=1
+      [[ -n "$wide" && "$out" == *.mp3 ]] && die "MP3 holds two channels; use .flac, .m4a, .ac3 or .eac3 for --surround"
+      [[ -z "$wide" && "$out" == *ac3 ]] && die ".${out##*.} is for 5.1; add --surround"
       command -v ffmpeg >/dev/null || die "writing ${out##*.} needs ffmpeg; use .wav instead"
       local wav="$ROOT/target/$piece.encode.wav"
       run_piece "$piece" --render "$wav" "$@"
       local codec=(-c:a libmp3lame -q:a 1)
       [[ "$out" == *.m4a ]] && codec=(-c:a aac -b:a 256k)
+      [[ "$out" == *.m4a && -n "$wide" ]] && codec=(-c:a aac -b:a 448k)
       [[ "$out" == *.flac ]] && codec=(-c:a flac)
+      [[ "$out" == *.ac3 ]] && codec=(-c:a ac3 -b:a 640k)
+      [[ "$out" == *.eac3 ]] && codec=(-c:a eac3 -b:a 640k)
       mkdir -p "$(dirname "$out")"
       ffmpeg -v error -y -i "$wav" "${codec[@]}" "$out"
       rm -f "$wav" ;;
-    *) die "'$out' must end in .wav, .mp3, .m4a or .flac" ;;
+    *) die "'$out' must end in .wav, .mp3, .m4a, .flac, .ac3 or .eac3" ;;
   esac
   echo "$out" >&2
 }
@@ -103,25 +110,40 @@ dag() {
 lint() { need_toolchain; (cd "$ROOT" && "$BLOOD" lint src tools); }
 tests() { need_toolchain; (cd "$ROOT" && "$BLOOD" test src && "$BLOOD" test tools); }
 
+# Verifies a built piece, with the modelled sound when its recordings are not installed.
+verify_any() {
+  local status=0
+  "$ROOT/target/$1" --verify || status=$?
+  if [[ $status == 3 ]]; then
+    echo "recordings not installed; checking the modelled sound instead"
+    status=0
+    "$ROOT/target/$1" --verify --set sound=modelled || status=$?
+  fi
+  return $status
+}
+
 check() {
   need_toolchain
   (cd "$ROOT" && "$BLOOD" check src && "$BLOOD" check tools)
   lint
   dag
   tests
-  local src name failed=0
-  while read -r src; do
-    name="$(basename "$src" .blood)"
-    echo "== $name"
-    local status=0
-    run_piece "$name" --verify || status=$?
-    if [[ $status == 3 ]]; then
-      echo "recordings not installed; checking the modelled sound instead"
-      status=0
-      run_piece "$name" --verify --set sound=modelled || status=$?
-    fi
-    [[ $status == 0 ]] || failed=1
-  done < <(pieces)
+  # Build one after the other, then verify three at a time; each log is printed whole.
+  local src name failed=0 logs names=() pids=() i k
+  while read -r src; do names+=("$(basename "$src" .blood)"); done < <(pieces)
+  for name in "${names[@]}"; do build "$name"; done
+  logs="$(mktemp -d)"
+  for ((i = 0; i < ${#names[@]}; i += 3)); do
+    pids=()
+    for name in "${names[@]:i:3}"; do verify_any "$name" >"$logs/$name" 2>&1 & pids+=($!); done
+    k=0
+    for name in "${names[@]:i:3}"; do
+      wait "${pids[k]}" || failed=1
+      echo "== $name"; cat "$logs/$name"
+      k=$((k + 1))
+    done
+  done
+  rm -rf "$logs"
   [[ $failed == 0 ]] || die "at least one piece is not CLEAN"
 }
 
