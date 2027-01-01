@@ -1,0 +1,170 @@
+/// House of the Rising Sun (American folk song, composer unknown, said to be known by 1905, first recorded 1933), arranged here as a rock ballad for three guitars, organ, bass, drums and choir.
+namespace bloodsound.rising_sun
+
+priv struct RisingSun { sound: str, bpm: f64, gain: f64, room: f64 }
+
+/// The tune over sixteen bars of 6/8; it starts with an upbeat in the bar before.
+priv const TUNE: str = "A4:q. B4:q. | C5:q E5:e~ E5:q. | D5:q. A4:q.~ | A4:q. r:q A5:e | A5:q. A5:q. | G5:q E5:e~ E5:q.~ | E5:h.~ | E5:q. r:e A5:e A5:e | A5:q. A5:q. | G5:q E5:e~ E5:q. | D5:q C5:e~ C5:q. | A4:q. r:q A4:e | A4:q. A4:q. | G#4:q. B4:q. | A4:h.~ | A4:q. r:q A4:e"
+/// The same, an octave higher and looser, for the last verse.
+priv const SHOUT: str = "A5:q. B5:q. | C6:q E6:e~ E6:q. | D6:q. ( A5:q.~ | A5:q G5:e ) A5:q A5:e | A5:q. A5:q. | G5:q E5:e~ E5:q.~ | E5:h.~ | E5:q. r:e A5:e A5:e | A5:q. C6:q. | B5:q G5:e~ G5:q. | ( A5:q F#5:e~ F#5:q. ) | A5:q. r:q A4:e | A4:q. C5:q. | B4:q. G#4:q. | A4:h.~ | A4:q. r:q."
+/// A solo of its own over the same chords.
+priv const SOLO: str = "f ( C6:q B5:e A5:q. ) | ( G5:e A5:e C6:e ) G5:q. | ( F#5:e A5:e D6:e~ D6:q. ) | ( C6:q A5:e F5:q. ) | E5:e G5:e A5:e C6:e A5:e G5:e | ( E5:q. G5:q. ) | ( G#5:e B5:e D6:e ) ( C6:e B5:e G#5:e ) | B5:q. r:e E5:e G5:e | ( A5:q C6:e ) A5:q E5:e | G5:e A5:e G5:e E5:q. | F#5:s A5:s D6:e~ D6:e ( D6:e C6:e A5:e ) | ( F5:e A5:e C6:e ) D6:q. | ff ( E5:e A5:e C6:e ) ( D6:e C6:e A5:e ) | ( G#5:e B5:e E5:e ) ( G#5:e B5:e D6:e ) | C6:q. ( B5:q G5:e ) | A5:h."
+
+/// The chords: root in the bass, the three notes of the distorted guitar, one bar of picking, organ and choir.
+priv struct Harmony { root: str, power: str, picked: str, held: str, sung: str }
+
+priv fn harmony(name: str) -> Harmony {
+    if name == "C" { return Harmony { root: "C2", power: "[C3 G3 C4]", picked: "C3:e [G3 C4]:e E4:e [G3 C4]:e D4:e E4:e", held: "[G3 C4 E4]", sung: "[C3 G3]" } }
+    if name == "D" { return Harmony { root: "D2", power: "[D3 A3 D4]", picked: "D3:e [A3 D4]:e F#4:e [A3 D4]:e E4:e F#4:e", held: "[F#3 A3 D4]", sung: "[D3 A3]" } }
+    if name == "F" { return Harmony { root: "F1", power: "[F2 C3 F3]", picked: "F2:e [C3 A3]:e C4:e [F3 A3]:e G3:e A3:e", held: "[F3 A3 C4]", sung: "[F2 C3]" } }
+    if name == "E" { return Harmony { root: "E1", power: "[E2 B2 E3]", picked: "E2:e [B2 G#3]:e B3:e [E3 G#3]:e F#3:e G#3:e", held: "[E3 G#3 B3]", sung: "[E2 B2]" } }
+    Harmony { root: "A1", power: "[A2 E3 A3]", picked: "A2:e [E3 A3]:e C4:e [E3 A3]:e B3:e C4:e", held: "[E3 A3 C4]", sung: "[A2 E3]" }
+}
+
+priv const CHORDS: str = "A C D F A C E E A C D F A E A E"
+
+/// One bar for every chord, with `how` turning a chord into notes.
+priv fn bars(how: fn(Harmony, u64) -> str) -> str {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    for name in CHORDS.split(" ") { out.push(how(harmony(name), i)); i += 1 }
+    std.text.join(out, " | ")
+}
+
+priv fn picked(h: Harmony, _i: u64) -> str { h.picked.clone() }
+priv fn held(h: Harmony, _i: u64) -> str { "${h.held}:h." }
+priv fn sung(h: Harmony, _i: u64) -> str { "${h.sung}:h." }
+priv fn ringing(h: Harmony, _i: u64) -> str { "${h.power}:h." }
+priv fn driving(h: Harmony, i: u64) -> str {
+    let p = h.power.clone()
+    if i % 2 == 0 { "$p:q> $p:e' $p:q $p:e" } else { "$p:q> $p:e' $p:e' $p:e $p:e" }
+}
+priv fn bass_calm(h: Harmony, _i: u64) -> str { "${h.root}:q. ${h.root}:q ${h.root}:e" }
+priv fn bass_busy(h: Harmony, i: u64) -> str {
+    let r = h.root.clone()
+    if i % 4 == 3 { "$r:e> $r:e $r:e $r:e $r:e $r:e" } else { "$r:q> $r:e $r:e $r:e $r:e" }
+}
+
+impl bloodsound.Composer for RisingSun {
+    fn bind(mut p: bloodsound.PieceParams) -> RisingSun fails { bloodsound.Error } {
+        RisingSun {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 117.0, min: 80.0, max: 160.0, help: "Quarter notes per minute; three to a bar" })?
+            gain: p.float(bloodsound.FloatParam { name: "gain", initial: 0.62, min: 0.0, max: 1.0, help: "Distortion of the rhythm guitars" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.14, min: 0.0, max: 0.5, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: RisingSun) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.in_time(c.bpm, 6u32, 8u32)?
+        let intro = form.push("Intro", 4u32)
+        let first = form.push("First verse", 16u32)
+        let second = form.push("Second verse", 16u32)
+        let solo = form.push("Solo", 16u32)
+        let last = form.push("Last verse", 16u32)
+        let end = form.push("End", 3u32)
+        form.ramp((last.last - 1u32, 1.0), (end.first, 1.0), c.bpm * 0.72)
+
+        let clean = bloodsound.Part.new()
+        clean.write(form, intro.first, "p < ${harmony("A").picked} | ${harmony("C").picked} | ${harmony("D").picked} | mf ${harmony("E").picked}")?
+        clean.write(form, first.first, "mf ${bars(picked)}")?
+        clean.write(form, second.first, "mp ${bars(picked)}")?
+        let left = bloodsound.Part.new()
+        left.write(form, second.first, "mf ${bars(ringing)}")?
+        left.write(form, solo.first, "f ${bars(driving)}")?
+        left.write(form, last.first, "ff ${bars(driving)}")?
+        left.write(form, end.first, "ff [A2 E3 A3]:h.~ | [A2 E3 A3]:h. | r:h.")?
+        let right = bloodsound.Part { notes: left.notes.clone(), ..bloodsound.Part.new() }
+        let lead = bloodsound.Part.new()
+        lead.write(form, intro.last, "mp r:q. r:q A4:e")?
+        lead.write(form, first.first, "mp $TUNE")?
+        lead.write(form, second.first, "mf $TUNE")?
+        lead.write(form, solo.first, SOLO)?
+        lead.write(form, last.first, "ff $SHOUT")?
+        lead.write(form, end.first, "ff ( C6:q. B5:q. | A5:h.~ ) | A5:h.")?
+        let organ = bloodsound.Part.new()
+        organ.write(form, second.first, "mp ${bars(held)}")?
+        organ.write(form, solo.first, "p ${bars(held)}")?
+        organ.write(form, last.first, "f ${bars(held)}")?
+        organ.write(form, end.first, "f > [E3 A3 C4]:h.~ | [E3 A3 C4]:h.~ | [E3 A3 C4]:h. p")?
+        let bass = bloodsound.Part.new()
+        bass.write(form, first.first, "mf ${bars(bass_calm)}")?
+        bass.write(form, second.first, "mf ${bars(bass_calm)}")?
+        bass.write(form, solo.first, "f ${bars(bass_busy)}")?
+        bass.write(form, last.first, "f ${bars(bass_busy)}")?
+        bass.write(form, end.first, "f A1:h.~ | A1:h. | r:h.")?
+        let choir = bloodsound.Part.new()
+        choir.write(form, last.first, "mf ${bars(sung)}")?
+        choir.write(form, end.first, "f > [A2 E3]:h.~ | [A2 E3]:h. p | r:h.")?
+
+        let kit = bloodsound.Part.new()
+        let half = bloodsound.BarSpan { first: first.first + 8u32, last: first.last }
+        kit.drum(form, half, bloodsound.Drum.Rim, "...x..")?
+        kit.drum(form, half, bloodsound.Drum.Kick, "x....x")?
+        kit.drum(form, bloodsound.BarSpan { first: first.first, last: second.last }, bloodsound.Drum.ClosedHat, "x.oxoo")?
+        kit.drum(form, second, bloodsound.Drum.Snare, "...x..")?
+        kit.drum(form, second, bloodsound.Drum.Kick, "x....x | x.x..x")?
+        for part in [solo, last] {
+            kit.drum(form, part, bloodsound.Drum.Snare, "...X.. | ...X.. | ...X.. | ...X.x")?
+            kit.drum(form, part, bloodsound.Drum.Kick, "X.x..x | X....x | X.x..x | X.xx..")?
+            kit.drum(form, part, bloodsound.Drum.Ride, "XxxXxx")?
+            kit.drum(form, part, bloodsound.Drum.Crash, "X..... | ...... | ...... | ...... | X..... | ...... | ...... | ......")?
+        }
+        // A roll over the toms leads into every loud part.
+        for bar in [second.last, solo.last] {
+            let fill = bloodsound.BarSpan { first: bar, last: bar }
+            kit.drum(form, fill, bloodsound.Drum.HighTom, "......xxX...")?
+            kit.drum(form, fill, bloodsound.Drum.LowTom, ".........xXX")?
+        }
+        let stop = bloodsound.BarSpan { first: end.first, last: end.first }
+        kit.drum(form, stop, bloodsound.Drum.Crash, "X.....")?
+        kit.drum(form, stop, bloodsound.Drum.Kick, "X.....")?
+        clean.humanize(8.0, 0.05, 51)
+        left.humanize(9.0, 0.05, 52)
+        right.humanize(11.0, 0.05, 53)
+        lead.humanize(7.0, 0.04, 54)
+        bass.humanize(6.0, 0.05, 55)
+        kit.humanize(4.0, 0.05, 56)
+
+        let recorded = c.sound == "recorded"
+        let mix = bloodsound.Mix.new(form.duration_ns() + 1_000_000_000)
+        let hall = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.9, high_pass_hz: .Some(90.0) }
+        let amp = bloodsound.Amp { gain: c.gain.to_f32(), tone: 0.85 }
+        let on_clean = bloodsound.BusOptions { gain_db: -3.0, pan: -0.2, fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { gain: 0.10, tone: 0.55 }), phaser: 0.35, sweep_hz: 0.2, ..hall } }
+        let rhythm = bloodsound.Fx { amp: .Some(amp), equalizer: bloodsound.Equalizer { body_db: -3.0, body_hz: 420.0, presence_db: 1.5 }, ..hall }
+        let on_lead = bloodsound.BusOptions { gain_db: 1.5, fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { gain: 0.55, tone: 0.85 }), delay_ms: 60_000.0 / c.bpm.to_f32() * 1.5, delay_mix: 0.16, delay_feedback: 0.3, ..hall } }
+        let on_bass = bloodsound.BusOptions { gain_db: 0.0, width: 0.2, fx: bloodsound.Fx { drive: 0.25, compressor: .Some(bloodsound.Compressor { threshold_db: -26.0, ratio: 4.0, makeup_db: 5.0 }) } }
+        let on_organ = bloodsound.BusOptions { gain_db: -9.0, width: 1.2, fx: bloodsound.Fx { drive: 0.35, ..hall } }
+        let on_kit = bloodsound.BusOptions { fx: bloodsound.Fx { compressor: .Some(bloodsound.Compressor { threshold_db: -30.0, ratio: 3.0, attack_ms: 18.0, release_ms: 90.0, makeup_db: 5.0, mix: 0.7 }), equalizer: bloodsound.Equalizer { low_db: 3.0, low_hz: 90.0, body_db: -2.0, presence_db: 3.0, air_db: 7.0, air_hz: 6_000.0 }, reverb_mix: c.room.to_f32() * 0.8, reverb_s: 1.2 } }
+        let singers = bloodsound.ensemble(choir.notes.view_of(), 6, 57)
+        if recorded {
+            mix.play_recorded("clean guitar", clean.notes.view_of(), bloodsound.electric_guitar_map(), [], on_clean)
+            mix.play_recorded("left guitar", left.notes.view_of(), bloodsound.electric_guitar_map(), [], bloodsound.BusOptions { pan: -0.75, fx: rhythm, gain_db: -1.0 })
+            mix.play_recorded("right guitar", right.notes.view_of(), bloodsound.electric_guitar_map(), [], bloodsound.BusOptions { pan: 0.75, gain_db: -1.0, fx: bloodsound.Fx { amp: .Some(bloodsound.Amp { tone: 0.75, ..amp }), ..rhythm } })
+            mix.play_recorded("lead guitar", lead.notes.view_of(), bloodsound.electric_guitar_map(), [], on_lead)
+            mix.play_recorded("organ", organ.notes.view_of(), bloodsound.organ_map(), [], on_organ)
+            mix.play_recorded("bass", bass.notes.view_of(), bloodsound.bass_guitar_map(), [], on_bass)
+            mix.play_recorded("choir", singers.view_of(), bloodsound.mens_choir_on(bloodsound.SungVowel.Oh), [], bloodsound.BusOptions { gain_db: -4.0, width: 1.3, fx: hall })
+            mix.play_recorded("drums", kit.notes.view_of(), bloodsound.jazz_kit_map(), [], bloodsound.BusOptions { gain_db: 9.0, ..on_kit })
+        } else {
+            let string = bloodsound.PluckedString { damping: 0.2, bright: 0.6 }
+            mix.play("clean guitar", clean.notes.view_of(), string, on_clean)
+            mix.play("left guitar", left.notes.view_of(), string, bloodsound.BusOptions { pan: -0.75, fx: rhythm, gain_db: -1.0 })
+            mix.play("right guitar", right.notes.view_of(), string, bloodsound.BusOptions { pan: 0.75, fx: rhythm, gain_db: -1.0 })
+            mix.play("lead guitar", lead.notes.view_of(), string, on_lead)
+            mix.play("organ", organ.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pad() }, on_organ)
+            mix.play("bass", bass.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, on_bass)
+            mix.play("choir", singers.view_of(), bloodsound.Choir { attack_ms: 90.0 }, bloodsound.BusOptions { gain_db: -6.0, fx: hall })
+            mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -6.0, ..on_kit })
+        }
+        // The clean guitar opens up from a small radio; the two distorted ones make way for the voice-like lead.
+        mix.automate("clean guitar", bloodsound.Knob.LowPass, [bloodsound.Turn { at_ns: 0, to: 500.0 }, bloodsound.Turn { at_ns: form.start_ns(first), to: 20_000.0 }])?
+        mix.group("guitars", ["left guitar", "right guitar"], bloodsound.BusOptions { fx: bloodsound.Fx { compressor: .Some(bloodsound.Compressor { threshold_db: -20.0, ratio: 2.0, attack_ms: 25.0 }) } })?
+        mix.automate("guitars", bloodsound.Knob.Gain, [bloodsound.Turn { at_ns: form.start_ns(second), to: -5.0 }, bloodsound.Turn { at_ns: form.start_ns(solo) - 400_000_000, to: -5.0 }, bloodsound.Turn { at_ns: form.start_ns(solo), to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(last) - 300_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(last), to: 3.5 }])?
+        bloodsound.Piece { title: "House of the Rising Sun", form, mix, target: bloodsound.Target { lufs: -13.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<RisingSun>(std.os.args()) }
+}

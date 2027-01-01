@@ -1,0 +1,33 @@
+/// Tests of tone_shaping.blood.
+namespace bloodsound
+
+test "tone: each band moves its own range" {
+    for (hz, low, body, presence, air) in [(40.0f64, 6.0f64, 0.0f64, 0.0f64, 0.0f64), (350.0f64, 0.0f64, -6.0f64, 0.0f64, 0.0f64), (3_000.0f64, 0.0f64, 0.0f64, 6.0f64, 0.0f64), (16_000.0f64, 0.0f64, 0.0f64, 0.0f64, 6.0f64)] {
+        let b = test_sine(hz, 0.1, 48_000)
+        let before = test_level(b, 24_000, 48_000)
+        Equalizer { low_db: low.to_f32(), body_db: body.to_f32(), presence_db: presence.to_f32(), air_db: air.to_f32() }.apply(mut b)
+        let moved = test_level(b, 24_000, 48_000) - before
+        assert (moved - (low + body + presence + air)).abs() < 1.0
+    }
+}
+
+test "tone: the compressor narrows the range by its ratio" {
+    let quiet = test_sine(500.0, 0.01, 48_000)
+    let loud = test_sine(500.0, 0.5, 48_000)
+    let c = Compressor { threshold_db: -26.0, ratio: 4.0, attack_ms: 1.0, release_ms: 200.0 }
+    c.apply(mut quiet)
+    c.apply(mut loud)
+    assert (test_level(quiet, 24_000, 48_000) - test_level(test_sine(500.0, 0.01, 48_000), 24_000, 48_000)).abs() < 0.1
+    // 20 dB above the threshold become 5.
+    assert (test_level(loud, 24_000, 48_000) - test_level(test_sine(500.0, 0.5, 48_000), 24_000, 48_000) + 15.0).abs() < 1.2
+}
+
+test "tone: esses go down, vowels stay" {
+    let vowel = test_sine(400.0, 0.2, 48_000)
+    let ess = test_sine(7_500.0, 0.2, 48_000)
+    let before = test_level(vowel, 24_000, 48_000)
+    soften_esses(mut vowel, 9.0)
+    soften_esses(mut ess, 9.0)
+    assert (test_level(vowel, 24_000, 48_000) - before).abs() < 0.1
+    assert test_level(ess, 24_000, 48_000) < before - 5.0
+}

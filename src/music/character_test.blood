@@ -1,0 +1,30 @@
+/// Tests of character.blood.
+namespace bloodsound
+
+test "character: the amplifier adds overtones, keeps the loudness and does not fold back" {
+    let clean = test_sine(3_100.0, 0.02, 48_000)
+    let bare = clean.clone()
+    Amp { gain: 0.8, speaker: false }.apply(mut bare)
+    assert (test_level(bare, 0, 48_000) - test_level(clean, 0, 48_000)).abs() < 0.1
+    assert test_partial(bare, 9_300.0) > test_partial(bare, 3_100.0) - 25.0
+    // The ninth overtone, 27900 Hz, would come back at 20100 Hz.
+    assert test_partial(bare, 20_100.0) < test_partial(bare, 3_100.0) - 45.0
+    let boxed = test_sine(220.0, 0.02, 48_000)
+    Amp { gain: 0.8 }.apply(mut boxed)
+    assert test_partial(boxed, 660.0) > test_partial(boxed, 220.0) - 30.0
+    assert test_partial(boxed, 11_000.0) < -70.0
+}
+
+test "character: sweeps and old gear stay finite and change the sound" {
+    for which in 0..3 {
+        let b = audio.Buffer.silent(audio.SR, 48_000)
+        let rng: u64 = 9
+        for i in 0..96_000 { b.samples[i] = audio.rng_bipolar(mut rng) * 0.3 }
+        let old = b.clone()
+        if which == 0 { phase_sweep(mut b, 1.0, 0.5) } else if which == 1 { flange_sweep(mut b, 1.0, 0.5) } else { make_lofi(mut b, 0.7) }
+        let top: f32 = 0.0
+        let moved: f32 = 0.0
+        for i in 0..96_000 { top = std.num.max(top, b.samples[i].abs()); moved = std.num.max(moved, (b.samples[i] - old.samples[i]).abs()) }
+        assert top < 1.5 && moved > 0.05
+    }
+}

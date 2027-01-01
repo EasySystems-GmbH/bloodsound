@@ -56,13 +56,19 @@ Other vowels and the women's choir come from the recorded singer: per note, filt
 
 Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
 
+`Mix.automate`, `Mix.in_room` and `Mix.group` only note what is wanted. When every bus has its sound, the host calls `Mix.settle`, which applies moving controls, convolves rooms and replaces the members of a group by one bus. So the order in which a piece inserts buses does not matter, and everything after it, from `verify` to the film, sees ordinary buses. A group has one place in 5.1.
+
+Own recordings are ordered like instruments, by `Mix.play_takes`; paths must lie inside the repository. `Take.edit` is pure. A voice is changed by PSOLA: YIN follows its pitch, `pulses` cuts it into single vibrations where each resembles the last most, and `resing` sets them closer, wider, twice or not at all. Reading each vibration faster or slower moves the formants instead of the pitch. Anything else goes through the phase vocoder of `pkg/audio`. Noise is learnt from the quietest tenth of a take and turned down per band.
+
+The amplifier runs two tube stages at four times the rate, so overtones do not fold back, and returns the bus at the loudness it came in with.
+
 ## Film
 
 `Film.new` takes a piece and its 5.1 master. `Film.frame` is a pure function of the frame number, so the host draws frames on several threads and writes them in order to stdout, where `ffmpeg` encodes them. Soft light is added on a layer of one third the size (`Glow`), then sharp strokes are drawn on the full frame. Letters are strokes too: `lettering.blood` holds an alphabet of capitals with western European accents, and leaves a gap for anything else. A bus that stands still spreads its notes by pitch across its width; that spread is for the eye, not the sound.
 
 ## What is not modelled
 
-Strings ring along only under the pedal, not under keys held down in silence, and only with the recorded piano. Repeated notes do not reuse a string that is still sounding. All choirs are one recorded man, multiplied and reshaped. Import leaves out slurs, hairpins and cue notes.
+Strings ring along only under the pedal, not under keys held down in silence, and only with the recorded piano. Repeated notes do not reuse a string that is still sounding. All choirs are one recorded man, multiplied and reshaped. Import leaves out slurs, hairpins and cue notes. Voice tools follow one voice at a time; stretched music loses some sharpness in its attacks. The sample packs hold no recorded halls. `in_room` takes a file of your own, or a dry click from a pack, as `voice_lab` does.
 
 ## Checking
 

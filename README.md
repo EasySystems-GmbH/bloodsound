@@ -59,6 +59,10 @@ Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix
 | [when_the_saints](src/examples/flagship/when_the_saints.blood) | Recorded swing trio: grand piano, walking bass and a drum kit with fills |
 | [music_box](src/examples/studies/music_box.blood) | An instrument built inside the piece |
 | [night_loop](src/examples/studies/night_loop.blood) | Drums, bass, pad and pluck in a seamless loop |
+| [rising_sun](src/examples/flagship/rising_sun.blood) | House of the Rising Sun as a rock ballad: two distorted guitars, a solo, organ, bass, drums and choir |
+| [night_drive](src/examples/flagship/night_drive.blood) | Original synthwave, with chords that breathe with the bass drum |
+| [loose_gravel](src/examples/flagship/loose_gravel.blood) | Original hard rock: a dry riff, two crunchy guitars, straight drums and a solo |
+| [voice_lab](src/examples/studies/voice_lab.blood) | One recorded voice, tuned, shifted, stretched, amplified, turned into a chord and put in a real room |
 | [vowels](src/examples/studies/vowels.blood) | Women's and men's choir on five vowels, in 7/8 |
 | [coin](src/examples/sfx/coin.blood) | A one-shot sound effect |
 
@@ -77,6 +81,21 @@ These find technical faults and wrong notes. Whether a piece is good still needs
 ## Video and covers
 
 `video` films a piece in 1080p with 5.1 sound: every written note is a light at the place in the room where it sounds, and the five speakers glow with their real level. `--stereo` writes stereo AAC for phones and the web, `--headphones` the mix described below. `cover` draws a square picture of the fullest moment with the title, `--wide` a 16:9 one. Both are computed from the notes and the sound; there is no stock material and no font file.
+
+## Your own recordings
+
+```sh
+./scripts/bloodsound add interview.m4a          # becomes recordings/interview.wav, which Git ignores
+```
+
+```blood
+mix.play_takes("voice", [bloodsound.Take {
+    file: "recordings/interview.wav", from_s: 2.5, to_s: 14.0, at_ns: form.at_ns(5u32, 1.0)
+    material: bloodsound.Material.Voice, denoise_db: 12.0, tuning: .Some(bloodsound.Tuning {})
+}], bloodsound.BusOptions { fx: bloodsound.Fx { deess_db: 6.0, compressor: .Some(bloodsound.Compressor {}) } })?
+```
+
+A take can be cut, faded, cleaned of steady noise, tuned, shifted, stretched without changing its pitch and given a bigger or smaller throat. Every bus has an equalizer, a compressor, a guitar amplifier, lo-fi, phaser, flanger, chorus, echo and hall. Controls move over time with `automate`, buses share effects with `group`, and `in_room` adds a real place from an impulse response.
 
 ## Headphones
 
