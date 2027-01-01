@@ -27,9 +27,8 @@ Pieces that use recordings exit with code 3 when a pack is missing. `check` then
 
 ## Optional tools
 
-
 - `unzip` opens `.mxl` scores for `import`.
-- `ffmpeg` writes `.mp3`, `.m4a` and `.flac`. WAV needs nothing.
+- `ffmpeg` writes `.mp3`, `.m4a`, `.flac`, `.ac3`, `.eac3` and, with libx264, the `video` files. WAV and covers need nothing.
 - `afplay` (part of macOS) or `ffplay` plays a piece with `./scripts/bloodsound play`.
 
 To move to a newer Blood, change `scripts/BLOOD_SHA` together with the version and checksums at the top of `scripts/install-toolchain.sh`, run setup and then `./scripts/bloodsound check`.

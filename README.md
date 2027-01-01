@@ -4,6 +4,10 @@ A code-first music and sound studio written in [Blood](https://github.com/anomal
 
 A piece is one source file. You write the notes, the timing and the instruments; the same file and parameters always produce the same samples. Acoustic instruments play from recordings, synthesizers and effects are computed, and there is no generative model.
 
+[![A frame from the film of In the Hall of the Mountain King: five glowing speakers around the listener, and every note as a light](docs/images/film.jpg)](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp4)
+
+*In the Hall of the Mountain King* (Grieg, 1875), written as code: [watch](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp4) or [listen](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp3).
+
 ## Start
 
 ```sh
@@ -11,6 +15,7 @@ A piece is one source file. You write the notes, the timing and the instruments;
 ./scripts/bloodsound samples all      # recorded piano, drums, orchestra, guitars and voice, about 2.1 GB
 ./scripts/bloodsound play star_spangled_banner
 ./scripts/bloodsound render happy_birthday birthday.mp3
+./scripts/bloodsound video round_the_room round.mp4 --artist "Your name"
 ```
 
 Without the recordings, add `--set sound=modelled` to hear the built-in models. Setup needs about 15 seconds on macOS (Apple silicon) or Linux. See [docs/setup.md](docs/setup.md).
@@ -64,8 +69,18 @@ An agent cannot listen, so the studio gives it four things to read:
 
 These find technical faults and wrong notes. Whether a piece is good still needs a person's ears.
 
+## Video and covers
+
+`video` films a piece in 1080p with 5.1 sound: every written note is a light at the place in the room where it sounds, and the five speakers glow with their real level. `--stereo` writes stereo AAC for phones and the web. `cover` draws a square picture of the fullest moment with the title, `--wide` a 16:9 one. Both are computed from the notes and the sound; there is no stock material and no font file.
+
 ## Where to go next
 
 - [AGENTS.md](AGENTS.md): rules for working in this repository
 - [skills/bloodsound/SKILL.md](skills/bloodsound/SKILL.md): how to compose with it
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it is put together
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to take part, and which music is allowed
+- [CHANGELOG.md](CHANGELOG.md): what changed
+
+## License
+
+The studio is under the [MIT license](LICENSE). Three original pieces, *Schon immer*, *Two Pianos* and the *EasyMedia Jingle*, are not: all rights reserved, see [LICENSE-PIECES.md](LICENSE-PIECES.md). Recorded instruments are downloaded separately and keep their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

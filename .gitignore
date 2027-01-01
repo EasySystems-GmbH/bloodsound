@@ -6,6 +6,9 @@ target/
 *.mp3
 *.m4a
 *.flac
+*.mp4
+*.jpg
 *.png
 .DS_Store
 assets/instruments/
+!docs/images/*.jpg

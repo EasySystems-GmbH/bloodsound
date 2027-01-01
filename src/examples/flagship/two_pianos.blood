@@ -1,6 +1,7 @@
 /// Two Pianos, a conversation in stereo. Original, 2027. One piano sits far left and speaks low and
 /// warm, the other far right, higher and quicker. They greet, chat, interrupt each other, fall out,
 /// make up and finish the tune together.
+/// Copyright 2027 Michael Lopez. All rights reserved; not under the MIT license, see LICENSE-PIECES.md.
 namespace bloodsound.two_pianos
 
 priv struct Talk { sound: str, bpm: f64, apart: f64, room: f64 }

@@ -23,6 +23,7 @@ Read [skills/bloodsound/SKILL.md](skills/bloodsound/SKILL.md) before composing a
 - **Master once.** `Piece.bounce` does it. Buses stay unmastered; set balance with `gain_db`.
 - **Errors, not guesses.** A bar with the wrong number of beats or an unknown character fails and names the bar. Never pad it silently.
 - **Respect the batches.** `core < music < verify < host < cli and examples`. `./scripts/bloodsound dag` checks it.
+- **This repository is public.** Apart from copyright lines and credits, no names of private people, addresses, hosts, keys, local paths or personal media, and nothing that only works on one person's network. Names for a film or cover come from `--artist`. Recordings, photos and renders stay out of Git.
 - **Document the contract.** Public declarations carry a `///` line; `catalog` searches it.
 - Keep files under 750 lines. Avoid names ending in `Manager`, `Helper`, `Util`, `Info`, `Opts` or `Cfg`.
 - `pkg/` is a pinned copy of upstream. Never edit it.
@@ -30,6 +31,8 @@ Read [skills/bloodsound/SKILL.md](skills/bloodsound/SKILL.md) before composing a
 ## Music you may add
 
 Only public-domain or original music. Name the composer and year in the file's first line. A modern arrangement or recording of an old tune can still be protected, so write your own arrangement from the melody. Do not put lyrics in the repository.
+
+`schon_immer`, `two_pianos` and `easymedia_jingle` are protected works, not MIT ([LICENSE-PIECES.md](LICENSE-PIECES.md)). Keep their copyright line, and do not copy their music into other pieces, templates, docs or releases.
 
 ## Adding things
 

@@ -1,5 +1,6 @@
 /// Schon immer: original. Sixteen beats of C Dm Em G on a piano, whose last chord stays a question
 /// until the whole room has asked it. Chord sequence by the piece's owner, arranged for stereo and 5.1.
+/// Copyright 2027 Michael Lopez. All rights reserved; not under the MIT license, see LICENSE-PIECES.md.
 namespace bloodsound.schon_immer
 
 priv struct Always { sound: str, bpm: f64, room: f64 }

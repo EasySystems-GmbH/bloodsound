@@ -95,6 +95,15 @@ Set ramps and holds **before** writing parts: notes take their time when written
 ./scripts/bloodsound render round_the_room out.flac --surround --verify   # 5.1; also .m4a .ac3 .eac3 .wav
 ```
 
-Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Move a bus with `mix.travel("harp", [Waypoint { at_ns, angle: 0.0 }, Waypoint { at_ns, angle: 360.0 }])`; angles may exceed 360 for further turns. Only the 5.1 mix moves.
+Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Move a bus with `mix.travel("harp", [Waypoint { at_ns, angle: 0.0 }, Waypoint { at_ns, angle: 360.0 }])`; angles may exceed 360 for further turns. The 5.1 mix moves around the listener; the stereo mix moves left and right and gets a little softer behind.
 
 Bluetooth and AirPlay carry stereo only; soundbars on HDMI ARC want `.ac3`.
+
+## Video
+
+```sh
+./scripts/bloodsound cover round_the_room still.png --wide --at 12     # look at a moment first, without ffmpeg
+./scripts/bloodsound video round_the_room round.mp4 --artist "Name"     # 5.1; --stereo for phones and the web
+```
+
+Bus names appear as captions, so name buses after their instruments. Use `--artist` only with a name the person gave you.

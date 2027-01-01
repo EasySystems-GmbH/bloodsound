@@ -20,6 +20,9 @@ usage: bloodsound <command>
   render <piece> [FILE]      write the master (.wav, or .mp3/.m4a/.flac/.ac3/.eac3 through ffmpeg);
                              --surround writes 5.1
   play <piece>               render and play it
+  video <piece> [FILE.mp4]   film the notes around the listener, with 5.1 sound (needs ffmpeg);
+                             --stereo for phones and the web, --artist NAME
+  cover <piece> [FILE.png]   draw a square cover; --wide for 16:9, --at SECONDS, --artist NAME
   picture <piece> [FILE]     draw waveform, spectrogram, piano roll and bus activity
   notes <piece>              print every written note with bar, beat, pitch and velocity
   params <piece>             list the controls --set accepts
@@ -86,6 +89,26 @@ render() {
       rm -f "$wav" ;;
     *) die "'$out' must end in .wav, .mp3, .m4a, .flac, .ac3 or .eac3" ;;
   esac
+  echo "$out" >&2
+}
+
+# video PIECE FILE [--stereo] [FLAGS]: the picture goes to ffmpeg through a pipe, the sound through a file.
+video() {
+  local piece="$1" out="$2" wide=--surround arg flags=() work codec=(-c:a ac3 -b:a 640k)
+  shift 2
+  [[ "$out" == *.mp4 ]] || die "'$out' must end in .mp4"
+  command -v ffmpeg >/dev/null || die "writing a video needs ffmpeg"
+  for arg in "$@"; do if [[ "$arg" == --stereo ]]; then wide=""; codec=(-c:a aac -b:a 256k); else flags+=("$arg"); fi; done
+  build "$piece"
+  mkdir -p "$(dirname "$out")"
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  "$ROOT/target/$piece" --film --render "$work/sound.wav" $wide ${flags[@]+"${flags[@]}"} |
+    ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 30 -i - \
+      -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+      -c:v libx264 -preset fast -crf 18 -pix_fmt yuv420p "$work/picture.mp4"
+  ffmpeg -v error -y -i "$work/picture.mp4" -i "$work/sound.wav" -map 0:v -map 1:a -c:v copy "${codec[@]}" -movflags +faststart "$out"
   echo "$out" >&2
 }
 
@@ -223,6 +246,12 @@ case "$command" in
     case "$command" in render) out="$ROOT/renders/$piece.wav" ;; picture) out="$ROOT/renders/$piece.png" ;; stems) out="$ROOT/renders/$piece" ;; esac
     if [[ $# -gt 0 && "$1" != -* ]]; then out="$(absolute "$1")"; shift; fi
     if [[ "$command" == render ]]; then render "$piece" "$out" "$@"; else run_piece "$piece" "--$command" "$out" "$@"; echo "$out" >&2; fi ;;
+  video|cover)
+    [[ $# -gt 0 ]] || die "$command needs a piece"
+    piece="$1"; shift
+    case "$command" in video) out="$ROOT/renders/$piece.mp4" ;; cover) out="$ROOT/renders/$piece.cover.png" ;; esac
+    if [[ $# -gt 0 && "$1" != -* ]]; then out="$(absolute "$1")"; shift; fi
+    if [[ "$command" == video ]]; then video "$piece" "$out" "$@"; else run_piece "$piece" --cover "$out" "$@"; echo "$out" >&2; fi ;;
   play)
     [[ $# -gt 0 ]] || die "play needs a piece"
     piece="$1"; shift; out="$ROOT/renders/$piece.wav"; render "$piece" "$out" "$@"

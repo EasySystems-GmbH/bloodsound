@@ -1,0 +1,168 @@
+/// Light on a dark frame: soft glows on a coarse layer, sharp strokes on the full one.
+namespace bloodsound
+
+/// Coarse linear-light layer, one cell for three by three pixels.
+struct Glow { w: u64, h: u64, light: Vec<f32> }
+
+priv const CELL: u64 = 3
+
+fn Glow.new(w: u64, h: u64) -> Glow { Glow { w: w / CELL + 2, h: h / CELL + 2, light: Vec.filled((w / CELL + 2) * (h / CELL + 2) * 3, 0.0f32) } }
+
+/// Adds a round glow of `radius` pixels around a pixel position.
+fn Glow.add(mut g: Glow, x: f32, y: f32, radius: f32, ink: [f32; 3], power: f32) {
+    if !(power > 0.004) { return }
+    let r = std.num.max(radius / 3.0, 0.8) * 3.0
+    let cx = x / 3.0
+    let cy = y / 3.0
+    if cx + r < 0.0 || cy + r < 0.0 || cx - r > g.w.to_f32() || cy - r > g.h.to_f32() { return }
+    let x0 = std.num.max(cx - r, 0.0).to_u64()
+    let y0 = std.num.max(cy - r, 0.0).to_u64()
+    let x1 = std.num.min((cx + r).to_u64() + 1, g.w)
+    let y1 = std.num.min((cy + r).to_u64() + 1, g.h)
+    let per = 1.0 / (r * r)
+    for py in y0..y1 {
+        let dy = py.to_f32() - cy
+        for px in x0..x1 {
+            let dx = px.to_f32() - cx
+            let u = 1.0 - (dx * dx + dy * dy) * per
+            if u <= 0.0 { continue }
+            // A bright core in a wide, faint halo.
+            let soft = u * u * u
+            let k = (soft * 0.35 + soft * soft * soft * 0.65) * power
+            let at = (py * g.w + px) * 3
+            g.light[at] += ink[0] * k
+            g.light[at + 1] += ink[1] * k
+            g.light[at + 2] += ink[2] * k
+        }
+    }
+}
+
+/// An RGB frame, three bytes per pixel.
+struct Frame { w: u64, h: u64, rgb: Vec<u8> }
+
+/// Develops the light into pixels over `paper`. A fixed grain hides the steps in dark gradients.
+fn Glow.develop(g: Glow, w: u64, h: u64, paper: [f32; 3]) -> Frame {
+    let tone: Vec<f32> = Vec.filled(g.light.len(), 0.0f32)
+    for i in 0..g.light.len() {
+        let x = g.light[i] * 1.25
+        tone[i] = 255.0 * (1.0 - 1.0 / (1.0 + x + 0.5 * x * x))
+    }
+    let rgb: Vec<u8> = Vec.filled(w * h * 3, 0u8)
+    let grain: u32 = 2_463_534_242u32
+    for y in 0..h {
+        let row = y / CELL
+        let v = (y % CELL).to_f32() / 3.0
+        let out = y * w * 3
+        for x in 0..w {
+            let u = (x % CELL).to_f32() / 3.0
+            let a = (row * g.w + x / CELL) * 3
+            let b = a + g.w * 3
+            grain = grain ^ (grain << 13)
+            grain = grain ^ (grain >> 17)
+            grain = grain ^ (grain << 5)
+            let noise = (grain >> 24).to_f32() / 255.0
+            for c in 0..3 {
+                let top = tone[a + c] + (tone[a + 3 + c] - tone[a + c]) * u
+                let low = tone[b + c] + (tone[b + 3 + c] - tone[b + c]) * u
+                let light = top + (low - top) * v
+                rgb[out + x * 3 + c] = std.num.min(paper[c] + light * (1.0 - paper[c] / 255.0) + noise, 255.0).to_u8()
+            }
+        }
+    }
+    Frame { w, h, rgb }
+}
+
+/// Draws connected strokes with round ends as one shape, so crossings do not get brighter.
+fn Frame.stroke(mut f: Frame, strokes: [PenStroke], radius: f32, ink: [f32; 3], alpha: f32) {
+    if !(alpha > 0.01) { return }
+    let x0: f32 = 1.0e9
+    let y0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y1: f32 = -1.0e9
+    for s in strokes {
+        for (x, y) in s.points {
+            x0 = std.num.min(x0, x)
+            y0 = std.num.min(y0, y)
+            x1 = std.num.max(x1, x)
+            y1 = std.num.max(y1, y)
+        }
+    }
+    let pad = radius + 1.5
+    if x1 + pad < 0.0 || y1 + pad < 0.0 || x0 - pad >= f.w.to_f32() || y0 - pad >= f.h.to_f32() { return }
+    let left = std.num.max(x0 - pad, 0.0).to_u64()
+    let top = std.num.max(y0 - pad, 0.0).to_u64()
+    let right = std.num.min((x1 + pad).to_u64() + 1, f.w)
+    let low = std.num.min((y1 + pad).to_u64() + 1, f.h)
+    if right <= left || low <= top { return }
+    let wide = right - left
+    let mask: Vec<f32> = Vec.filled(wide * (low - top), 0.0f32)
+    for s in strokes {
+        for i in 1..s.points.len() {
+            let (ax, ay) = s.points[i - 1]
+            let (bx, by) = s.points[i]
+            let dx = bx - ax
+            let dy = by - ay
+            let len2 = std.num.max(dx * dx + dy * dy, 1.0e-6)
+            let px1 = std.num.min(std.num.max(std.num.max(ax, bx) + pad, 0.0).to_u64() + 1, right)
+            let py1 = std.num.min(std.num.max(std.num.max(ay, by) + pad, 0.0).to_u64() + 1, low)
+            let px0 = std.num.max(std.num.max(std.num.min(ax, bx) - pad, 0.0).to_u64(), left)
+            let py0 = std.num.max(std.num.max(std.num.min(ay, by) - pad, 0.0).to_u64(), top)
+            for py in py0..std.num.max(py1, py0) {
+                let ry = py.to_f32() + 0.5 - ay
+                for px in px0..std.num.max(px1, px0) {
+                    let rx = px.to_f32() + 0.5 - ax
+                    let t = std.num.clamp((rx * dx + ry * dy) / len2, 0.0, 1.0)
+                    let ex = rx - dx * t
+                    let ey = ry - dy * t
+                    let d2 = ex * ex + ey * ey
+                    if d2 >= (radius + 0.5) * (radius + 0.5) { continue }
+                    let cover = std.num.min(radius + 0.5 - std.f32.sqrt(d2), 1.0)
+                    let at = (py - top) * wide + px - left
+                    mask[at] = std.num.max(mask[at], cover)
+                }
+            }
+        }
+    }
+    for py in top..low {
+        for px in left..right {
+            let m = mask[(py - top) * wide + px - left] * std.num.min(alpha, 1.0)
+            if m <= 0.0 { continue }
+            let at = (py * f.w + px) * 3
+            for c in 0..3 {
+                let old = f.rgb[at + c].to_f32()
+                f.rgb[at + c] = (old + (255.0 - old) * std.num.clamp(ink[c], 0.0, 1.0) * m + 0.5).to_u8()
+            }
+        }
+    }
+}
+
+/// Writes `text` centred on `x` with capitals `cap` pixels tall standing on `y`, never wider than `limit`.
+fn Frame.write(mut f: Frame, text: str, x: f32, y: f32, cap: f32, limit: f32, ink: [f32; 3], alpha: f32) {
+    let (strokes, width) = write_line(text)
+    if strokes.len() == 0 || !(alpha > 0.01) { return }
+    let size = std.num.min(cap / 8.0, limit / std.num.max(width, 1.0))
+    let from = x - width * size * 0.5
+    for s in 0..strokes.len() {
+        for p in 0..strokes[s].points.len() {
+            let (px, py) = strokes[s].points[p]
+            strokes[s].points[p] = (from + px * size, y + (py - 8.0) * size)
+        }
+    }
+    f.stroke(strokes.view_of(), std.num.max(size * 0.46, 0.7), ink, alpha)
+}
+
+fn Frame.fade(mut f: Frame, level: f32) {
+    if level >= 1.0 { return }
+    let k = std.num.max(level, 0.0)
+    for i in 0..f.rgb.len() { f.rgb[i] = (f.rgb[i].to_f32() * k).to_u8() }
+}
+
+test "raster: a glow fades outwards and a stroke lands where it was drawn" {
+    let g = Glow.new(90, 60)
+    g.add(45.0, 30.0, 9.0, [1.0, 0.5, 0.0], 1.0)
+    let f = g.develop(90, 60, [0.0, 0.0, 0.0])
+    assert f.rgb[(30 * 90 + 45) * 3] > 120u8 && f.rgb[(30 * 90 + 45) * 3] > f.rgb[(30 * 90 + 54) * 3] && f.rgb[(5 * 90 + 5) * 3] < 3u8
+    let line = Glow.new(90, 60).develop(90, 60, [0.0, 0.0, 0.0])
+    line.stroke([PenStroke { points: [(10.0, 20.0), (80.0, 20.0)] }], 2.0, [1.0, 1.0, 1.0], 1.0)
+    assert line.rgb[(20 * 90 + 40) * 3] > 250u8 && line.rgb[(30 * 90 + 40) * 3] < 3u8
+}

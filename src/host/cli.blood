@@ -23,6 +23,16 @@ pub struct PieceCli {
     pub without: Vec<str>
     @cli.Command(long: "surround", help: "Render and verify the 5.1 mix; stems and picture stay stereo")
     pub surround: bool
+    @cli.Command(long: "film", help: "Write the film to stdout as raw 1920x1080 RGB frames, 30 per second")
+    pub film: bool
+    @cli.Command(long: "cover", value_name: "FILE.png", help: "Draw a cover with the title; 1400x1400")
+    pub cover: Option<str>
+    @cli.Command(long: "wide", help: "With --cover, draw 1920x1080 instead")
+    pub wide: bool
+    @cli.Command(long: "at", value_name: "SECONDS", help: "With --cover, the moment to show; the fullest one by default")
+    pub at: Option<f64>
+    @cli.Command(long: "artist", value_name: "NAME", help: "Name below the title on the film and the cover")
+    pub artist: Option<str>
     @cli.Command(long: "section", value_name: "NAME", help: "With --render, write just this section of the master")
     pub section: Option<str>
     @cli.Command(long: "bits", help: "WAV depth, 16 or 24", default: "24")
@@ -61,24 +71,27 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     if opts.only.len() > 0 { piece.mix.select(opts.only.view_of(), true)? }
     if opts.without.len() > 0 { piece.mix.select(opts.without.view_of(), false)? }
     if opts.notes { say(if opts.json { piece.notes_json() } else { piece.notes_text() })? }
-    if opts.stems.is_some() || opts.verify || opts.render.is_some() || opts.picture.is_some() { perform_orders(mut piece.mix)? }
+    let wants_film = opts.film || opts.cover.is_some()
+    if opts.film && (opts.verify || opts.notes) { fail err(ErrorKind.Cli, "--film fills stdout; run --verify and --notes on their own") }
+    if opts.stems.is_some() || opts.verify || opts.render.is_some() || opts.picture.is_some() || wants_film { perform_orders(mut piece.mix)? }
     if opts.stems is .Some(dir) {
         for b in piece.mix.buses { write_wav(std.path.join(dir, "${b.name}.wav"), b.heard(), opts.bits)? }
     }
-    let wants_master = opts.verify || opts.render.is_some() || opts.picture.is_some()
+    let wants_master = opts.verify || opts.render.is_some() || opts.picture.is_some() || wants_film
     if !wants_master {
         if !opts.notes && opts.stems.is_none() { fail err(ErrorKind.Cli, "nothing to do; try --verify, --render out.wav, --picture out.png, --notes or --params") }
         return 0u8
     }
     if opts.surround && opts.section.is_some() { fail err(ErrorKind.Cli, "--section cuts the stereo master; leave out --surround") }
-    let wide: Option<Surround> = if opts.surround { .Some(piece.bounce_surround()) } else { .None }
-    if opts.surround && !opts.verify && opts.picture.is_none() {
+    let wide: Option<Surround> = if opts.surround || wants_film { .Some(piece.bounce_surround()) } else { .None }
+    if wants_film { if wide is .Some(s) { show_film(Film.new(piece, s, opts.artist ?? ""), opts)? } }
+    if !opts.verify && opts.picture.is_none() && (opts.surround || opts.render.is_none()) {
         if wide is .Some(s) { if opts.render is .Some(path) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } }
         return 0u8
     }
     let master = piece.bounce()
     if opts.render is .Some(path) {
-        if wide is .Some(s) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } else {
+        if opts.surround { if wide is .Some(s) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } } else {
             let out = if opts.section is .Some(name) { excerpt(piece, master, name)? } else { master.clone() }
             write_wav(path, out, opts.bits)?
         }
@@ -86,15 +99,41 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     if opts.picture is .Some(path) { write_png(path, sound_picture(piece, master))? }
     if opts.verify {
         let v = inspect(piece, master)
-        if wide is .Some(s) {
+        if opts.surround { if wide is .Some(s) {
             let w = inspect_surround(piece, s)
             say(if opts.json { "{\"stereo\":${v.to_json()},\"surround\":${w.to_json()}}" } else { "${v.to_text()}\n${w.to_text()}" })?
             return if v.clean() && w.clean() { 0u8 } else { 1u8 }
-        }
+        } }
         say(if opts.json { v.to_json() } else { v.to_text() })?
         return if v.clean() { 0u8 } else { 1u8 }
     }
     0u8
+}
+
+/// Frames drawn before they are written, and how many threads draw them.
+priv const REEL: u64 = 24
+priv const PAINTERS: u64 = 6
+
+/// Draws the cover, then streams the frames in order.
+priv fn show_film(film: Film, opts: PieceCli) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Error } {
+    if opts.cover is .Some(path) {
+        let t = if opts.at is .Some(s) { s.to_f32() } else { film.peak_second() }
+        let (w, h) = if opts.wide { (1920u64, 1080u64) } else { (1400u64, 1400u64) }
+        write_png(path, film.cover(std.num.max(t, 0.0), w, h))?
+    }
+    if !opts.film { return }
+    let done: u64 = 0
+    while done < film.frames() {
+        let count = std.num.min(REEL, film.frames() - done)
+        let drawn: Vec<Vec<u8>> = std.tasks.for_n_bounded(count, PAINTERS) { k => film.frame(done + k, 1920, 1080) }
+        for frame in drawn {
+            let open = try { std.sys.Stdio.write_out_or_broken_pipe(frame.view_of())? } catch {
+                std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot write to stdout")
+            }
+            if !open { fail err(ErrorKind.Io, "the reader of the film stopped early") }
+        }
+        done += count
+    }
 }
 
 /// One section cut from the master, with 5 ms edges.

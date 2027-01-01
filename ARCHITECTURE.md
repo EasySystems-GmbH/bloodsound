@@ -14,7 +14,7 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 |---|---|---|
 | `src/core` | Errors, parameters, `Tempo`, `Form`, written notation (`Part`), drum patterns, step patterns (`Line`), reading MIDI and MusicXML | `pkg/audio` |
 | `src/music` | `Instrument` and the instruments, sample maps, effects, `Mix`, `Piece` | core |
-| `src/verify` | Findings and the verdict, the note listing, the sound picture | core, music |
+| `src/verify` | Findings and the verdict, the note listing, the sound picture, the film | core, music |
 | `src/host` | WAV and PNG files, loading recordings, the shared command line | everything above |
 | `src/cli`, `src/examples` | Executables | everything above |
 
@@ -47,6 +47,10 @@ Resampling uses one precomputed windowed-sinc kernel per playback speed. The hos
 Every piece also has a 5.1 mix (`--surround`). A bus keeps its stereo signal before panning, so the two mixes place it independently: stereo by `pan`, surround by `BusOptions.place`, or across the front speakers when no place is given. Neighbouring speakers share a source at equal power. The reverb share of each bus also feeds a later, darker hall in the rear speakers. Loudness follows BS.1770 over all channels, and one limiter turns them down together so nothing moves in the room. `Mix.travel` moves a bus along waypoints, with the speaker gains blended in short steps. There is no Atmos and no headphone (binaural) rendering.
 
 The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
+
+## Film
+
+`Film.new` takes a piece and its 5.1 master. `Film.frame` is a pure function of the frame number, so the host draws frames on several threads and writes them in order to stdout, where `ffmpeg` encodes them. Soft light is added on a layer of one third the size (`Glow`), then sharp strokes are drawn on the full frame. Letters are strokes too: `lettering.blood` holds an alphabet of capitals with western European accents, and leaves a gap for anything else. A bus that stands still spreads its notes by pitch across its width; that spread is for the eye, not the sound.
 
 ## What is not modelled
 
