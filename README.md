@@ -4,9 +4,9 @@ A code-first music and sound studio written in [Blood](https://github.com/anomal
 
 A piece is one source file. You write the notes, the timing and the instruments; the same file and parameters always produce the same samples. Acoustic instruments play from recordings, synthesizers and effects are computed, and there is no generative model.
 
-[![A frame from the film of In the Hall of the Mountain King: five glowing speakers around the listener, and every note as a light](docs/images/film.jpg)](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp4)
+[![A frame from the film of In the Hall of the Mountain King: five glowing speakers around the listener, and every note as a light](docs/images/film.jpg)](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.1/mountain_king.mp4)
 
-*In the Hall of the Mountain King* (Grieg, 1875), written as code: [watch](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp4) or [listen](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.0/mountain_king.mp3).
+*In the Hall of the Mountain King* (Grieg, 1875), written as code: [watch](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.1/mountain_king.mp4) or [listen](https://github.com/EasySystems-GmbH/bloodsound/releases/download/v0.1.1/mountain_king.mp3).
 
 ## Start
 

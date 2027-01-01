@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 (2027-01-01)
+## 0.1.1 (2027-01-01)
 
-First version.
+First public version. It replaces 0.1.0, which named the wrong copyright holder; the code is the same.
 
 - Written notation checked bar by bar, tempo ramps, fermatas, slurs, hairpins, triplets and ties
 - Recorded piano, drums, double bass, orchestra, harp, organ, guitars and men's choir; computed models as a fallback

@@ -28,7 +28,7 @@ priv fn inspect_file(opts: InspectCli) needs { std.sys.Fs, std.sys.Stdio } fails
 
 pub fn main() -> u8 {
     provide { bloodsound.StudioHost } {
-        let opts = try { cli.parse_versioned<InspectCli>("bloodsound inspect", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
+        let opts = try { cli.parse_versioned<InspectCli>("bloodsound inspect", "0.1.1", std.os.args())? } catch { u => return cli.report(u) }
         try { inspect_file(opts)?; 0u8 } catch {
             bloodsound.Error { detail, .. } => { std.sys.Stdio.eprintln("bloodsound: $detail"); 1u8 }
         }

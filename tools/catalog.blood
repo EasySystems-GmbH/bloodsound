@@ -100,7 +100,7 @@ pub layer CatalogHost = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStd
 
 pub fn main() -> u8 {
     provide { CatalogHost } {
-        let opts = try { cli.parse_versioned<CatalogCli>("bloodsound catalog", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
+        let opts = try { cli.parse_versioned<CatalogCli>("bloodsound catalog", "0.1.1", std.os.args())? } catch { u => return cli.report(u) }
         let limit = opts.limit
         let hits = try { search(opts)? } catch {
             std.sys.IoError { .. } => {

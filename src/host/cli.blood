@@ -43,7 +43,7 @@ pub struct PieceCli {
 
 /// Parses `args`, composes the piece once and performs every requested output.
 pub fn run<C: Composer>(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
-    let opts = try { cli.parse_versioned<PieceCli>("bloodsound", "0.1.0", args)? } catch { u => return cli.report(u) }
+    let opts = try { cli.parse_versioned<PieceCli>("bloodsound", "0.1.1", args)? } catch { u => return cli.report(u) }
     try { perform<C>(opts)? } catch {
         Error { kind, detail } => {
             std.sys.Stdio.eprintln("bloodsound: $detail")
