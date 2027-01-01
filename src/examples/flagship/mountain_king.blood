@@ -109,7 +109,9 @@ impl bloodsound.Composer for Hall {
                 (50u32, "ff B2:q r:h."), (52u32, "ff B2:q r:h."), (55u32, "ff B2:q r:h. | pp $roll p $roll mf $roll f $roll | ff F#2:w | B2:h r:h")
             ] }
         ]
-        let mix = bloodsound.Mix.new(form.duration_ns())
+        // The models fade sooner than the recordings, so their version ends earlier.
+        let early_ns: u64 = if c.sound == "recorded" { 0 } else { 1_400_000_000 }
+        let mix = bloodsound.Mix.new(form.duration_ns() - early_ns)
         let fx = bloodsound.Fx { reverb_mix: c.hall.to_f32(), reverb_s: 2.2 }
         let seed: u64 = 50
         for p in players {

@@ -110,7 +110,9 @@ impl bloodsound.Composer for Talk {
 
         let left = pianist(form, [HELLO_LEFT, CHAT_LEFT, QUARREL_LEFT, SORRY_LEFT, TOGETHER_LEFT, BYE_LEFT], 31)?
         let right = pianist(form, [HELLO_RIGHT, CHAT_RIGHT, QUARREL_RIGHT, SORRY_RIGHT, TOGETHER_RIGHT, BYE_RIGHT], 41)?
-        let mix = bloodsound.Mix.new(form.duration_ns())
+        // The models fade sooner than the recordings, so their version ends earlier.
+        let early_ns: u64 = if c.sound == "recorded" { 0 } else { 2_000_000_000 }
+        let mix = bloodsound.Mix.new(form.duration_ns() - early_ns)
         c.seat(mut mix, "left", left, 0.45, -1.0)
         c.seat(mut mix, "right", right, 0.75, 1.0)
         bloodsound.Piece { title: "Two Pianos", form, mix, target: bloodsound.Target { lufs: -18.0 } }

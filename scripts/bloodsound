@@ -110,14 +110,15 @@ dag() {
 lint() { need_toolchain; (cd "$ROOT" && "$BLOOD" lint src tools); }
 tests() { need_toolchain; (cd "$ROOT" && "$BLOOD" test src && "$BLOOD" test tools); }
 
-# Verifies a built piece, with the modelled sound when its recordings are not installed.
+# Verifies a built piece. One that plays recordings is also verified with the modelled sound,
+# which is what machines without the packs hear, CI among them.
 verify_any() {
-  local status=0
-  "$ROOT/target/$1" --verify || status=$?
-  if [[ $status == 3 ]]; then
-    echo "recordings not installed; checking the modelled sound instead"
-    status=0
-    "$ROOT/target/$1" --verify --set sound=modelled || status=$?
+  local bin="$ROOT/target/$1" status=0
+  "$bin" --verify || status=$?
+  if [[ $status == 3 ]]; then echo "recordings not installed"; status=0; fi
+  if "$bin" --params | grep -q '^sound='; then
+    echo "-- modelled sound"
+    "$bin" --verify --set sound=modelled || status=$?
   fi
   return $status
 }
