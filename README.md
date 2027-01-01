@@ -43,6 +43,7 @@ Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix
 | [easymedia_jingle](src/examples/flagship/easymedia_jingle.blood) | Seven-second sound logo on the notes E A E D A, `--set style=lounge` or `modern` |
 | [two_pianos](src/examples/flagship/two_pianos.blood) | A conversation between two pianos, far left and far right |
 | [round_the_room](src/examples/flagship/round_the_room.blood) | Frère Jacques as a round from four corners, made for 5.1 |
+| [mountain_king](src/examples/flagship/mountain_king.blood) | Grieg for 5.1: the theme sneaks in, then races around the listener |
 | [speaker_check](src/examples/sfx/speaker_check.blood) | Names every 5.1 speaker by its number of strokes |
 | [when_the_saints](src/examples/flagship/when_the_saints.blood) | Recorded swing trio: grand piano, walking bass and a drum kit with fills |
 | [music_box](src/examples/studies/music_box.blood) | An instrument built inside the piece |

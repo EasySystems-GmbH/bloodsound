@@ -1,0 +1,146 @@
+/// In the Hall of the Mountain King, Edvard Grieg, Peer Gynt (1875), public domain. Arranged for 5.1: the
+/// theme tiptoes in from the front, is answered from behind, and ends up racing around the listener.
+namespace bloodsound.mountain_king
+
+priv struct Hall { sound: str, bpm: f64, hall: f64 }
+
+// The two halves of the theme at their lowest octave. `up` moves them.
+priv const THEME: str =
+    "B1:e' C#2:e' D2:e' E2:e' F#2:e' D2:e' F#2:q' | E#2:e' C#2:e' E#2:q' E2:e' C2:e' E2:q' | B1:e' C#2:e' D2:e' E2:e' F#2:e' D2:e' F#2:e' B2:e' | A2:e' F#2:e' D2:e' F#2:e' A2:h"
+priv const ANSWER: str =
+    "F#2:e' G#2:e' A#2:e' B2:e' C#3:e' A#2:e' C#3:q' | D3:e' A#2:e' D3:q' C#3:e' A#2:e' C#3:q' | F#2:e' G#2:e' A#2:e' B2:e' C#3:e' A#2:e' C#3:q' | D3:e' A#2:e' D3:q' C#3:h"
+
+priv const BASS_THEME: str = "B1:q' r:q F#1:q' r:q | C#2:q' r:q C2:q' r:q | B1:q' r:q F#1:q' r:q | D2:q' r:q A1:q' r:q"
+priv const BASS_ANSWER: str = "F#1:q' r:q C#2:q' r:q | F#1:q' r:q F#1:q' r:q | F#1:q' r:q C#2:q' r:q | F#1:q' r:q F#1:q' r:q"
+priv const CHORD_THEME: str =
+    "r:q [F#3 B3 D4]:q' r:q [F#3 B3 D4]:q' | r:q [E#3 B3 C#4]:q' r:q [E3 G3 C4]:q' | r:q [F#3 B3 D4]:q' r:q [F#3 B3 D4]:q' | r:q [F#3 A3 D4]:q' r:q [F#3 A3 D4]:q'"
+priv const CHORD_ANSWER: str =
+    "r:q [F#3 A#3 C#4]:q' r:q [F#3 A#3 C#4]:q' | r:q [F#3 A#3 D4]:q' r:q [F#3 A#3 C#4]:q' | r:q [F#3 A#3 C#4]:q' r:q [F#3 A#3 C#4]:q' | r:q [F#3 A#3 D4]:q' r:q [F#3 A#3 C#4]:q'"
+
+/// Raises every octave number in written music.
+priv fn up(music: str, octaves: u8) -> str {
+    let out: Vec<u8> = []
+    for i in 0..music.len() {
+        let c = music.byte(i)
+        out.push(if c >= '0' && c <= '9' { c + octaves } else { c })
+    }
+    str.from_utf8(out) ?? ""
+}
+
+/// Bars `first` and `first + 2` of a phrase; the other two rest. Two players share a theme this way.
+priv fn every_other(music: str, first: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    for bar in music.split("|") {
+        let take = if i % 2 == first { bar.clone() } else { "r:w" }
+        out = if i == 0 { take } else { "$out | $take" }
+        i += 1
+    }
+    out
+}
+
+/// One player: where it stands, in 5.1 and in stereo, and what it plays from which bar.
+priv struct Player { name: str, angle: f64, pan: f32, gain_db: f32, lfe: f32, music: Vec<(u32, str)> }
+
+impl bloodsound.Composer for Hall {
+    fn bind(mut p: bloodsound.PieceParams) -> Hall fails { bloodsound.Error } {
+        Hall {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 100.0, min: 70.0, max: 130.0, help: "Tempo of the first bar; the last runs at twice that" })?
+            hall: p.float(bloodsound.FloatParam { name: "hall", initial: 0.22, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Hall) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        for (name, bars) in [("Tiptoe", 16u32), ("They wake", 16u32), ("The chase", 16u32), ("Crash", 12u32)] { let _ = form.push(name, bars) }
+        form.ramp((9u32, 1.0), (17u32, 1.0), c.bpm * 1.2)
+        form.ramp((17u32, 1.0), (33u32, 1.0), c.bpm * 1.5)
+        form.ramp((33u32, 1.0), (49u32, 1.0), c.bpm * 1.95)
+
+        let t = THEME
+        let a = ANSWER
+        let roll = "B2:s B2:s B2:s B2:s"
+        let bm = "[B3 D4 F#4]"
+        let players: Vec<Player> = [
+            Player { name: "pizz front", angle: 0.0, pan: 0.0, gain_db: 3.5, lfe: 1.5, music: [
+                (1u32, "pp $t"), (13u32, "mp $t"), (17u32, "mp $BASS_THEME"), (21u32, BASS_THEME.clone()), (25u32, BASS_ANSWER.clone()), (29u32, "mf $BASS_THEME")
+                (33u32, "ff $BASS_THEME"), (37u32, "ff $BASS_THEME"), (41u32, "ff $BASS_ANSWER"), (45u32, "ff $BASS_THEME"), (55u32, "ff B1:q' r:h."), (57u32, "ff F#1:w | B1:h r:h")
+            ] }
+            Player { name: "pizz rear left", angle: -110.0, pan: -0.5, gain_db: 5.0, lfe: 0.0, music: [(5u32, "p ${up(t, 1u8)}"), (13u32, "mp ${up(t, 1u8)}")] }
+            Player { name: "pizz rear right", angle: 110.0, pan: 0.5, gain_db: 5.0, lfe: 0.0, music: [(9u32, "p ${up(a, 1u8)}"), (13u32, "mp ${up(t, 1u8)}")] }
+            Player { name: "violins", angle: -35.0, pan: -0.6, gain_db: 7.0, lfe: 0.0, music: [
+                (17u32, "mf ${up(t, 2u8)}"), (29u32, "mf ${up(t, 3u8)}"), (33u32, "f ${up(t, 3u8)}"), (37u32, "f ${up(t, 3u8)}"), (41u32, "f ${up(a, 3u8)}"), (45u32, "ff ${up(t, 3u8)}")
+                (49u32, "ff B4:e' C#5:e' D5:e' E5:e' F#5:e' D5:e' F#5:q' | r:w | B4:e' C#5:e' D5:e' E5:e' F#5:e' D5:e' F#5:q' | r:w"), (57u32, "ff [A#4 C#5 F#5]:w | [B4 D5 B5]:h r:h")
+            ] }
+            Player { name: "clarinet", angle: 110.0, pan: 0.45, gain_db: 5.5, lfe: 0.0, music: [
+                (21u32, "mf ${up(t, 2u8)}"), (33u32, "f ${up(t, 2u8)}"), (37u32, "f ${up(t, 2u8)}"), (41u32, "f ${up(a, 2u8)}"), (45u32, "ff ${up(t, 3u8)}"), (57u32, "ff C#5:w | D5:h r:h")
+            ] }
+            Player { name: "flute", angle: 35.0, pan: 0.6, gain_db: 5.0, lfe: 0.0, music: [
+                (25u32, "mf ${up(a, 3u8)}"), (33u32, "f ${up(t, 4u8)}"), (37u32, "f ${up(t, 4u8)}"), (41u32, "f ${up(a, 3u8)}"), (45u32, "ff ${up(t, 4u8)}"), (57u32, "ff F#6:w | F#6:h r:h")
+            ] }
+            Player { name: "violas", angle: -110.0, pan: -0.45, gain_db: 3.0, lfe: 0.0, music: [
+                (25u32, "mf ${up(a, 1u8)}"), (33u32, "f $CHORD_THEME"), (37u32, "f ${up(t, 2u8)}"), (41u32, "f $CHORD_ANSWER"), (45u32, "ff ${up(t, 2u8)}"), (57u32, "ff [F#3 C#4]:w | [F#3 D4]:h r:h")
+            ] }
+            Player { name: "cellos", angle: 70.0, pan: 0.35, gain_db: 4.0, lfe: 0.0, music: [
+                (17u32, "p $CHORD_THEME"), (21u32, CHORD_THEME.clone()), (25u32, "mp $CHORD_ANSWER"), (29u32, "mf ${up(t, 1u8)}"), (33u32, "f $CHORD_THEME"), (37u32, "f $CHORD_THEME")
+                (41u32, "f $CHORD_ANSWER"), (45u32, "ff ${up(t, 1u8)}"), (57u32, "ff [F#2 C#3]:w | [B2 F#3]:h r:h")
+            ] }
+            // From here on the theme changes sides with every bar, and the last chords go round the room.
+            Player { name: "trumpet", angle: -30.0, pan: -0.5, gain_db: 3.0, lfe: 0.0, music: [
+                (37u32, "f ${every_other(up(t, 2u8), 0)}"), (41u32, "f ${every_other(up(a, 2u8), 0)}"), (45u32, "ff ${up(t, 2u8)}")
+                (50u32, "ff $bm:q' r:h."), (52u32, "ff $bm:q' r:h."), (53u32, "ff $bm:q' r:h. | $bm:e' r:q. $bm:e' r:q. | $bm:q' r:h."), (57u32, "ff [A#3 C#4 F#4]:w | [B3 D4 B4]:h r:h")
+            ] }
+            Player { name: "trombones", angle: 30.0, pan: 0.5, gain_db: 3.0, lfe: 0.5, music: [
+                (37u32, "f ${every_other(up(t, 1u8), 1)}"), (41u32, "f ${every_other(up(a, 1u8), 1)}"), (45u32, "ff ${up(t, 1u8)}")
+                (53u32, "ff r:q [B2 F#3]:q' r:h | r:e [B2 F#3]:e' r:q r:e [B2 F#3]:e' r:q | [B2 F#3]:q' r:h."), (57u32, "ff [F#2 C#3 A#3]:w | [B2 F#3 B3]:h r:h")
+            ] }
+            Player { name: "horn rear right", angle: 110.0, pan: 0.4, gain_db: 3.0, lfe: 0.0, music: [
+                (33u32, "f ${every_other(up(t, 1u8), 1)}"), (45u32, "ff $CHORD_THEME"), (50u32, "ff r:h $bm:q' r:q"), (52u32, "ff r:h $bm:q' r:q")
+                (53u32, "ff r:h $bm:q' r:q | r:q $bm:e' r:q. $bm:e' r:e | $bm:q' r:h."), (57u32, "ff [A#3 C#4]:w | [B3 D4]:h r:h")
+            ] }
+            Player { name: "horn rear left", angle: -110.0, pan: -0.4, gain_db: 3.0, lfe: 0.0, music: [
+                (33u32, "f ${every_other(up(t, 1u8), 0)}"), (45u32, "ff $CHORD_THEME"), (53u32, "ff r:h. $bm:q' | r:q. $bm:e' r:q. $bm:e' | $bm:q' r:h."), (57u32, "ff [F#3 C#4]:w | [F#3 B3]:h r:h")
+            ] }
+            Player { name: "timpani", angle: 180.0, pan: 0.0, gain_db: 8.0, lfe: 2.0, music: [
+                (9u32, "p F#2:q r:h. | F#2:q r:h. | F#2:q r:h. | F#2:q r:h. | B2:q r:h. | B2:q r:h. | B2:q r:h. | B2:q r:q B2:q r:q"), (29u32, "mp B2:q r:h. | B2:q r:h. | B2:q r:h. | B2:q r:q B2:q B2:q")
+                (33u32, "mf B2:q r:q B2:q r:q | B2:q r:q B2:q r:q | B2:q r:q B2:q r:q | B2:q r:q B2:q B2:q"), (37u32, "f B2:q r:q B2:q r:q | B2:q r:q B2:q r:q | B2:q r:q B2:q r:q | B2:q r:q B2:q B2:q")
+                (41u32, "f F#2:q r:q F#2:q r:q | F#2:q r:q F#2:q r:q | F#2:q r:q F#2:q r:q | F#2:q r:q F#2:q F#2:q"), (45u32, "ff B2:q B2:q B2:q B2:q | B2:q B2:q B2:q B2:q | B2:q B2:q B2:q B2:q | B2:q B2:q B2:e B2:e B2:e B2:e")
+                (50u32, "ff B2:q r:h."), (52u32, "ff B2:q r:h."), (55u32, "ff B2:q r:h. | pp $roll p $roll mf $roll f $roll | ff F#2:w | B2:h r:h")
+            ] }
+        ]
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let fx = bloodsound.Fx { reverb_mix: c.hall.to_f32(), reverb_s: 2.2 }
+        let seed: u64 = 50
+        for p in players {
+            let part = bloodsound.Part.new()
+            for (bar, music) in p.music { part.write(form, bar, music)? }
+            seed += 1
+            part.humanize(5.0, 0.02, seed)
+            let on = bloodsound.BusOptions { fx, gain_db: p.gain_db, pan: p.pan, place: .Some(bloodsound.Place { angle: p.angle, spread: 10.0, lfe: p.lfe }) }
+            if c.sound == "recorded" { mix.play_recorded(p.name, part.notes.view_of(), recordings(p.name), [], on) }
+            else { mix.play(p.name, part.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pluck() }, on) }
+        }
+        let crash = bloodsound.Part.new()
+        for bar in [33u32, 41u32, 45u32, 50u32, 52u32, 55u32, 57u32, 58u32] { crash.drum(form, bloodsound.BarSpan { first: bar, last: bar }, bloodsound.Drum.Crash, "x...............")? }
+        let on = bloodsound.BusOptions { fx, gain_db: 9.0, place: .Some(bloodsound.Place { angle: 180.0, spread: 70.0 }) }
+        if c.sound == "recorded" { mix.play_recorded("cymbal", crash.notes.view_of(), bloodsound.jazz_kit_map(), [], on) }
+        else { mix.play("cymbal", crash.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -9.0, ..on }) }
+        bloodsound.Piece { title: "In the Hall of the Mountain King", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+/// The recordings a player uses, shortened for quick, detached notes.
+priv fn recordings(name: str) -> bloodsound.SampleMap {
+    if name.starts_with("pizz") { return bloodsound.double_bass_map() }
+    if name == "timpani" { return bloodsound.timpani_map() }
+    let map = if name == "violins" { bloodsound.violins_map() } else if name == "violas" { bloodsound.violas_map() }
+        else if name == "cellos" { bloodsound.cellos_map() } else if name == "flute" { bloodsound.flute_map() }
+        else if name == "clarinet" { bloodsound.clarinet_map() } else if name == "trumpet" { bloodsound.trumpet_map() }
+        else if name == "trombones" { bloodsound.trombone_map() } else { bloodsound.horn_map() }
+    bloodsound.SampleMap { attack_s: 0.015, release_s: 0.11, ..map }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Hall>(std.os.args()) }
+}
