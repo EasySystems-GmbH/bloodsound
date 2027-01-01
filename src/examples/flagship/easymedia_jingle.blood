@@ -1,6 +1,6 @@
 /// Sound logo for EasyMedia. The name holds its own tune: the note letters in EAsy mEDiA are
 /// E A E D A, one note for each of the five syllables. Every sound here is free to use without credit.
-/// Copyright 2027 EasySystems GmbH. All rights reserved; not under the MIT license, see LICENSE-PIECES.md.
+/// Copyright 2027 EasyCompany Holding AG. All rights reserved; not under the MIT license, see LICENSE-PIECES.md.
 namespace bloodsound.easymedia_jingle
 
 priv struct Jingle { style: str, sound: str, bpm: f64 }
