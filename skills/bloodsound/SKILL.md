@@ -95,6 +95,16 @@ mix.in_room("strings", "recordings/church.wav", 0.3)?   // an impulse response o
 
 Knobs are `Gain` (dB), `LowPass`, `HighPass` (Hz), `Echo(ms)` and `Hall(seconds)` (share, `0..1`). Groups can hold groups, and `--only` takes their names.
 
+## Why a mix sounds flat
+
+Recorded basses and drum overheads hold almost nothing below 60 Hz. For rock, pop and anything with a band, put a floor under them:
+
+```blood
+mix.play("low end", bass.notes.view_of(), LowEnd { kicks: kit.hits(Drum.Kick) }, BusOptions { place: .Some(Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
+```
+
+`Target` decides how the master is finished: `lufs` (about `-11` for rock, `-14` for a band, `-16` for orchestra and piano), `density` (`0.3`; `0.45` for loud pieces, more squashes the sections together) and `balance` (`0.5`; `0` keeps the sum's own tone). Watch `LRA`: when it falls under 3, the quiet parts are gone.
+
 ## Recordings of the person
 
 `./scripts/bloodsound add <audio file> [NAME]` copies any audio file to `recordings/NAME.wav`, which stays out of Git. Play it with `mix.play_takes("voice", [Take { ... }], options)?`:

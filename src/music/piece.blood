@@ -18,6 +18,10 @@ pub struct Target {
     pub ceiling_dbtp: f32 = -1.5
     /// Allowed distance from `lufs` before verification fails.
     pub tolerance_lu: f32 = 1.0
+    /// How far the master moves from its own tonal balance to that of released music, `0..1`. `0` leaves it alone.
+    pub balance: f32 = 0.5
+    /// How much peaks are rounded and the sum is held together, `0..1`. Raise it for a loud `lufs`.
+    pub density: f32 = 0.3
 }
 
 pub struct Piece {
@@ -42,8 +46,12 @@ pub fn Piece.bounce(p: Piece) -> audio.Buffer { p.finish(p.mix.sum()) }
 fn Piece.finish(p: Piece, move sum: audio.Buffer) -> audio.Buffer {
     let raw = move sum
     match p.kind {
-        .Loop => audio.master_loop(raw, p.target.lufs, p.target.ceiling_dbtp, 500.0)
+        .Loop => {
+            polish(mut raw, p.target, true)
+            audio.master_loop(raw, p.target.lufs, p.target.ceiling_dbtp, 500.0)
+        }
         .Song => {
+            polish(mut raw, p.target, false)
             guard_edges(mut raw)
             audio.master_buffer_lufs(raw, p.target.lufs, p.target.ceiling_dbtp)
         }

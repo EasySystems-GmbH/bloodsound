@@ -73,7 +73,7 @@ impl bloodsound.Composer for Anthem {
             mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: hall })
             mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: hall, gain_db: 1.0 })
         }
-        bloodsound.Piece { title: "The Star-Spangled Banner", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+        bloodsound.Piece { title: "The Star-Spangled Banner", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }
 

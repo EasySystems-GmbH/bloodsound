@@ -157,11 +157,12 @@ impl bloodsound.Composer for RisingSun {
             mix.play("choir", singers.view_of(), bloodsound.Choir { attack_ms: 90.0 }, bloodsound.BusOptions { gain_db: -6.0, fx: hall })
             mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -6.0, ..on_kit })
         }
+        mix.play("low end", bass.notes.view_of(), bloodsound.LowEnd { kicks: kit.hits(bloodsound.Drum.Kick) }, bloodsound.BusOptions { gain_db: 0.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
         // The clean guitar opens up from a small radio; the two distorted ones make way for the voice-like lead.
         mix.automate("clean guitar", bloodsound.Knob.LowPass, [bloodsound.Turn { at_ns: 0, to: 500.0 }, bloodsound.Turn { at_ns: form.start_ns(first), to: 20_000.0 }])?
         mix.group("guitars", ["left guitar", "right guitar"], bloodsound.BusOptions { fx: bloodsound.Fx { compressor: .Some(bloodsound.Compressor { threshold_db: -20.0, ratio: 2.0, attack_ms: 25.0 }) } })?
         mix.automate("guitars", bloodsound.Knob.Gain, [bloodsound.Turn { at_ns: form.start_ns(second), to: -5.0 }, bloodsound.Turn { at_ns: form.start_ns(solo) - 400_000_000, to: -5.0 }, bloodsound.Turn { at_ns: form.start_ns(solo), to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(last) - 300_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(last), to: 3.5 }])?
-        bloodsound.Piece { title: "House of the Rising Sun", form, mix, target: bloodsound.Target { lufs: -13.0 } }
+        bloodsound.Piece { title: "House of the Rising Sun", form, mix, target: bloodsound.Target { lufs: -11.5, density: 0.4 } }
     }
 }
 

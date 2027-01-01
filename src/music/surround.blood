@@ -215,6 +215,16 @@ priv fn Surround.limit(mut s: Surround, ceiling: f32) {
     for i in 0..n { for c in 0..SURROUND_CHANNELS { s.samples[i * SURROUND_CHANNELS + c] *= g[i] } }
 }
 
+/// The same equalizer on every speaker.
+priv fn Surround.equalize(mut s: Surround, e: Equalizer) {
+    for pair in 0..SURROUND_CHANNELS / 2 {
+        let two = audio.Buffer.silent(audio.SR, s.frames())
+        for i in 0..s.frames() { for k in 0..2 { two.samples[i * 2 + k] = s.samples[i * SURROUND_CHANNELS + pair * 2 + k] } }
+        e.apply(mut two)
+        for i in 0..s.frames() { for k in 0..2 { s.samples[i * SURROUND_CHANNELS + pair * 2 + k] = two.samples[i * 2 + k] } }
+    }
+}
+
 /// The delivered 5.1 master, at the same loudness target as the stereo one.
 pub fn Piece.bounce_surround(p: Piece) -> Surround {
     let s = p.mix.sum_surround()
@@ -236,6 +246,7 @@ pub fn Piece.bounce_surround(p: Piece) -> Surround {
     }
     // Never amplify silence up to the target.
     if s.lufs() < -70.0 { return s }
+    if p.target.balance > 0.0 { s.equalize(balance_for(p.mix.sum(), p.target.balance)) }
     // The second pass makes up for what the limiter took.
     for _ in 0..2 {
         s.scale(audio.db_to_lin(p.target.lufs - s.lufs()))

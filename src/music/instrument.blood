@@ -5,6 +5,8 @@ namespace bloodsound
 pub trait Instrument {
     /// Renders `notes` to unmastered 48 kHz stereo of exactly `dur_ns`. Must be deterministic in `seed`.
     fn play(i: Self, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer
+    /// Whether its sounds begin with a blow, so a sudden step is no fault.
+    fn is_struck(i: Self) -> bool { let _ = i; false }
 }
 
 /// A subtractive synthesizer playing one patch.

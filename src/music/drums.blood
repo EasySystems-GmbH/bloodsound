@@ -14,6 +14,7 @@ pub struct DrumKit {
 }
 
 impl Instrument for DrumKit {
+    fn is_struck(i: DrumKit) -> bool { let _ = i; true }
     fn play(i: DrumKit, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
         let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
         for k in 0..notes.len {

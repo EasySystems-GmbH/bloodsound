@@ -1,0 +1,33 @@
+/// Tests of polish.blood.
+namespace bloodsound
+
+test "polish: a thin sum gains bass, a balanced one is left alone, an empty range stays empty" {
+    let thin = test_sine(60.0, 0.02, 96_000)
+    for (hz, level) in [(250.0f64, 0.1f64), (1_000.0f64, 0.1f64), (4_000.0f64, 0.03f64), (12_000.0f64, 0.02f64)] {
+        let more = test_sine(hz, level, 96_000)
+        for i in 0..thin.samples.len() { thin.samples[i] += more.samples[i] }
+    }
+    let fix = balance_for(thin, 0.5)
+    assert fix.low_db > 3.0 && fix.low_db <= 5.0 && fix.body_db < -1.0
+    let none = balance_for(thin, 0.0)
+    assert none.low_db == 0.0 && none.air_db == 0.0
+    assert balance_for(test_sine(300.0, 0.1, 96_000), 0.5).air_db == 0.0
+}
+
+test "polish: rounded peaks stay below the ceiling and quiet sound is untouched" {
+    let b = test_sine(997.0, 1.5, 48_000)
+    round_peaks(mut b, 0.5, 0.9)
+    let peak: f32 = 0.0
+    for x in b.samples { peak = std.num.max(peak, x.abs()) }
+    assert peak < 0.93 && peak > 0.8
+    let quiet = test_sine(997.0, 0.2, 48_000)
+    round_peaks(mut quiet, 0.5, 0.9)
+    assert (test_level(quiet, 4_800, 48_000) - test_level(test_sine(997.0, 0.2, 48_000), 4_800, 48_000)).abs() < 0.05
+}
+
+test "polish: a loop keeps its length and the seam is a step like any other" {
+    let b = test_sine(100.0, 0.2, 48_000)
+    polish(mut b, Target {}, true)
+    assert b.frames() == 48_000
+    assert (b.samples[0] - b.samples[95_998]).abs() < 0.03
+}

@@ -30,7 +30,7 @@ pub struct Bus {
     pub ambience: f32 = 0.0
     /// What was played, when the bus came from notes. Feeds `--notes` and the piano roll.
     pub notes: Vec<Note> = []
-    /// Recorded drums: a stick on metal steps like a fault, so the click rule leaves this bus out.
+    /// Drums: a stick on metal steps like a fault, so the click rule leaves this bus out.
     pub struck: bool = false
     /// Set while the bus waits for the host to load its recordings.
     pub recording: Option<Recording> = .None
@@ -106,6 +106,7 @@ pub fn Mix.play<I: Instrument>(mut m: Mix, name: str, notes: [Note], instrument:
     m.insert(name, instrument.play(notes, m.render_ns(), m.buses.len() + 1), options)
     let last = m.buses.len() - 1
     m.buses[last].notes = notes.to_vec()
+    m.buses[last].struck = instrument.is_struck()
 }
 
 pub fn Mix.insert_track(mut m: Mix, name: str, move tr: audio.sfx.Track, options: BusOptions) {

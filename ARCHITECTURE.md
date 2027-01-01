@@ -62,6 +62,8 @@ Own recordings are ordered like instruments, by `Mix.play_takes`; paths must lie
 
 The amplifier runs two tube stages at four times the rate, so overtones do not fold back, and returns the bus at the loudness it came in with.
 
+Before the limiter, `polish` compares five ranges of the loud parts with seventeen released songs and goes `Target.balance` of the way there, by 5 dB at most; a range that is nearly empty is left alone, so a flute gets no rumble. `Target.density` holds the sum together and rounds peaks at four times the rate. The 5.1 master gets the same balance, but no rounding. `LowEnd` supplies what pickups and overhead microphones do not hear: the octave below 80 Hz.
+
 ## Film
 
 `Film.new` takes a piece and its 5.1 master. `Film.frame` is a pure function of the frame number, so the host draws frames on several threads and writes them in order to stdout, where `ffmpeg` encodes them. Soft light is added on a layer of one third the size (`Glow`), then sharp strokes are drawn on the full frame. Letters are strokes too: `lettering.blood` holds an alphabet of capitals with western European accents, and leaves a gap for anything else. A bus that stands still spreads its notes by pitch across its width; that spread is for the eye, not the sound.

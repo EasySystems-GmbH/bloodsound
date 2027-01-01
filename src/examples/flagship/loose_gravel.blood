@@ -108,10 +108,11 @@ impl bloodsound.Composer for LooseGravel {
             mix.play_synth("bass", bass.notes.view_of(), bloodsound.patch_bass(), on_bass)
             mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -4.0, ..on_kit })
         }
+        mix.play("low end", bass.notes.view_of(), bloodsound.LowEnd { kicks: kit.hits(bloodsound.Drum.Kick) }, bloodsound.BusOptions { gain_db: 0.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 0.0, lfe: 1.0 }) })
         // The guitars step back a little for the solo.
         mix.group("guitars", ["left guitar", "right guitar"], bloodsound.BusOptions {})?
         mix.automate("guitars", bloodsound.Knob.Gain, [bloodsound.Turn { at_ns: form.start_ns(solo) - 200_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.start_ns(solo), to: -2.5 }, bloodsound.Turn { at_ns: form.start_ns(last) - 200_000_000, to: -2.5 }, bloodsound.Turn { at_ns: form.start_ns(last), to: 0.5 }])?
-        bloodsound.Piece { title: "Loose Gravel", form, mix, target: bloodsound.Target { lufs: -12.5 } }
+        bloodsound.Piece { title: "Loose Gravel", form, mix, target: bloodsound.Target { lufs: -11.0, density: 0.45 } }
     }
 }
 

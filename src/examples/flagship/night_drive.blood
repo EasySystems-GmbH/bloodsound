@@ -78,7 +78,7 @@ impl bloodsound.Composer for NightDrive {
         mix.duck_on(move hits)
         let wide = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 2.8, high_pass_hz: .Some(160.0) }
         let dotted = 45_000.0 / c.bpm.to_f32()
-        mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit { tune: 0.94, wires: 1.0, bright: 0.85 }, bloodsound.BusOptions { gain_db: 2.0, fx: bloodsound.Fx { drive: 0.3, equalizer: bloodsound.Equalizer { air_db: 5.0, air_hz: 6_000.0 }, compressor: .Some(bloodsound.Compressor { threshold_db: -24.0, ratio: 4.0, attack_ms: 12.0, release_ms: 80.0, makeup_db: 4.0 }), reverb_mix: 0.14, reverb_s: 0.9 } })
+        mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit { tune: 0.94, wires: 1.0, bright: 0.85 }, bloodsound.BusOptions { gain_db: 2.0, fx: bloodsound.Fx { drive: 0.3, equalizer: bloodsound.Equalizer { air_db: 2.0, air_hz: 6_000.0 }, compressor: .Some(bloodsound.Compressor { threshold_db: -24.0, ratio: 4.0, attack_ms: 12.0, release_ms: 80.0, makeup_db: 4.0 }), reverb_mix: 0.14, reverb_s: 0.9 } })
         mix.play_synth("bass", bass.notes.view_of(), bloodsound.patch_bass(), bloodsound.BusOptions { gain_db: 0.0, fx: bloodsound.Fx { drive: 0.35 } })
         mix.play_synth("saws", saws.notes.view_of(), bloodsound.patch_supersaw(), bloodsound.BusOptions { gain_db: -4.0, width: 1.2, fx: bloodsound.Fx { equalizer: bloodsound.Equalizer { body_db: -2.0, air_db: 7.0, air_hz: 4_000.0 }, ..wide } })
         mix.play_synth("pad", pad.notes.view_of(), bloodsound.patch_pad(), bloodsound.BusOptions { gain_db: -1.0, fx: bloodsound.Fx { phaser: 0.7, sweep_hz: 0.12, ..wide } })
@@ -89,7 +89,7 @@ impl bloodsound.Composer for NightDrive {
         mix.automate("lead", bloodsound.Knob.Hall(5.0), [bloodsound.Turn { at_ns: form.end_ns(theme) - 1_500_000_000, to: 0.0 }, bloodsound.Turn { at_ns: form.end_ns(theme), to: 0.5 }, bloodsound.Turn { at_ns: form.end_ns(theme) + 500_000_000, to: 0.0 }])?
         // Bass, chords and drops breathe together with the bass drum.
         mix.group("engine", ["bass", "saws", "drops"], bloodsound.BusOptions { duck_db: -c.pump.to_f32(), duck_release_ms: 230.0 })?
-        bloodsound.Piece { title: "Night Drive", form, mix, target: bloodsound.Target { lufs: -13.0 } }
+        bloodsound.Piece { title: "Night Drive", form, mix, target: bloodsound.Target { lufs: -12.0, density: 0.35, balance: 0.25 } }
     }
 }
 
