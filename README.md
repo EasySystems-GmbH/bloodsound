@@ -83,4 +83,4 @@ These find technical faults and wrong notes. Whether a piece is good still needs
 
 ## License
 
-The studio is under the [MIT license](LICENSE). Three original pieces, *Schon immer*, *Two Pianos* and the *EasyMedia Jingle*, are not: all rights reserved, see [LICENSE-PIECES.md](LICENSE-PIECES.md). Recorded instruments are downloaded separately and keep their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The studio is under the [MIT license](LICENSE), © 2027 EasyCompany Holding AG. Three original pieces, *Schon immer*, *Two Pianos* and the *EasyMedia Jingle*, are not: all rights reserved, see [LICENSE-PIECES.md](LICENSE-PIECES.md). Recorded instruments are downloaded separately and keep their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
