@@ -76,7 +76,10 @@ if ! ready; then
     "https://github.com/$REPO/releases/download/v${VER}/$name"
   verify_sha "$EXPECTED_SHA256" "$STAGE/$name"
   mkdir -p "$STAGE/toolchain/bin" "$STAGE/src"
-  if [[ "$ARCHIVE" == zip ]]; then unzip -q "$STAGE/$name" -d "$STAGE/toolchain"; else
+  if [[ "$ARCHIVE" == zip ]]; then
+    # Git Bash has no unzip; the tar that comes with Windows reads zip files.
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$STAGE/$name")" -C "$(cygpath -w "$STAGE/toolchain")"
+  else
     tar -xzf "$STAGE/$name" -C "$STAGE/toolchain/bin"
     chmod +x "$STAGE/toolchain/bin/blood"
   fi
