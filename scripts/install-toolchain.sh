@@ -57,9 +57,11 @@ verify_sha() {
 }
 
 mkdir -p "$ROOT/.toolchain"
-chmod go-w "$ROOT/.toolchain"
+# Windows has no such permissions; there the folder keeps those of the checkout.
+private=(-m 700)
+if [[ "$HOST" == windows-* ]]; then private=(); else chmod go-w "$ROOT/.toolchain"; fi
 STAGE="$ROOT/.toolchain/.install-${REV}"
-if ! mkdir -m 700 "$STAGE"; then
+if ! mkdir ${private[@]+"${private[@]}"} "$STAGE"; then
   echo "install-toolchain.sh: check for another setup before removing $STAGE" >&2
   exit 1
 fi
@@ -76,7 +78,7 @@ if ! ready; then
     tar -xzf "$STAGE/$name" -C "$STAGE/toolchain/bin"
     chmod +x "$STAGE/toolchain/bin/blood"
   fi
-  chmod go-w "$STAGE/toolchain" "$STAGE/toolchain/bin"
+  [[ "$HOST" == windows-* ]] || chmod go-w "$STAGE/toolchain" "$STAGE/toolchain/bin"
 
   echo "Downloading pinned packages (${BLOOD_SHA:0:9})..." >&2
   curl -fsSL --proto '=https' --tlsv1.2 -o "$STAGE/src.tar.gz" \
