@@ -1,0 +1,179 @@
+/// A mix for headphones. Every bus is heard from its place in the 5.1 room: the far ear hears it later and
+/// darker, the walls of a small room answer, and the hall surrounds. The head is a sphere, computed after
+/// Woodworth (delays) and Brown and Duda (shadow), so there are no measured ears and no data licence.
+namespace bloodsound
+
+/// Head radius over the speed of sound, in frames, and the corner of the head's shadow in radians per second.
+priv const HEAD_FRAMES: f64 = 12.245
+priv const SHADOW: f64 = 7_840.0
+
+/// Distance to the speakers, and from the listener to the front, right, rear and left wall, in metres.
+priv const RING_M: f64 = 2.0
+priv const WALLS: [f64; 4] = [2.6, 2.2, 3.1, 2.4]
+/// Share of a sound a wall sends back.
+priv const WALL_GAIN: f64 = 0.42
+
+/// How one ear hears a sound from one direction.
+@derive(Copy)
+priv struct EarPath { delay: f64, b0: f32, b1: f32, a1: f32 }
+
+/// A way from a bus to the ears: which channels, turned how far from the bus, by way of which wall.
+@derive(Copy)
+priv struct Ray { left: f32, right: f32, turn: f64, wall: Option<u64> = .None }
+
+/// Delay and filter for the left ear (`0`) or right ear (`1`), with the direction in degrees.
+priv fn ear_path(angle: f64, ear: u64, late: f64, gain: f64) -> EarPath {
+    let side = if ear == 0 { -100.0 } else { 100.0 }
+    let off = (angle - side) % 360.0
+    if off < 0.0 { off += 360.0 }
+    if off > 180.0 { off = 360.0 - off }
+    let a = off * std.f64.PI / 180.0
+    let around = if a < std.f64.PI * 0.5 { 1.0 - std.f64.cos(a) } else { 1.0 + a - std.f64.PI * 0.5 }
+    // Treble at this ear; sounds from behind lose some more at the back of the ears.
+    let behind = std.num.max(-std.f64.cos(angle * std.f64.PI / 180.0), 0.0)
+    let treble = (1.05 + 0.95 * std.f64.cos(a * 1.2)) / 0.9 * (1.0 - 0.5 * behind)
+    let k = 2.0 * audio.SR_F64
+    EarPath {
+        delay: around * HEAD_FRAMES + late
+        b0: (gain * (treble * k + SHADOW) / (k + SHADOW)).to_f32(), b1: (gain * (SHADOW - treble * k) / (k + SHADOW)).to_f32()
+        a1: ((SHADOW - k) / (k + SHADOW)).to_f32()
+    }
+}
+
+/// The path of a ray from `angle` and `distance` to one ear. A wall mirrors the source.
+priv fn ray_path(ray: Ray, angle: f64, distance: f64, level: f64, ear: u64) -> EarPath {
+    let near = level / std.num.max(distance, 0.25)
+    let .Some(w) = ray.wall else { return ear_path(angle + ray.turn, ear, 0.0, near) }
+    let a = (angle + ray.turn) * std.f64.PI / 180.0
+    let far = RING_M * std.num.max(distance, 0.25)
+    let x = far * std.f64.sin(a)
+    let y = far * std.f64.cos(a)
+    // A wall never lies nearer than the source.
+    let wall = std.num.max(WALLS[w], far * 1.05)
+    if w == 0 { y = 2.0 * wall - y } else if w == 1 { x = 2.0 * wall - x } else if w == 2 { y = -2.0 * wall - y } else { x = -2.0 * wall - x }
+    let path = std.f64.sqrt(x * x + y * y)
+    ear_path(std.f64.atan2(x, y) * 180.0 / std.f64.PI, ear, (path - far) / 343.0 * audio.SR_F64, near * WALL_GAIN * far / path)
+}
+
+/// Adds one ray of a bus to both ears.
+priv fn trace(mut out: Vec<f32>, b: Bus, ray: Ray, frames: u64) {
+    let moving = b.path.len() > 0
+    let level = if b.place is .Some(p) { p.mains.to_f64() } else { 1.0 }
+    let count = b.audio.frames()
+    let src = b.audio.samples.view_of()
+    for ear in 0..2 {
+        let p = ray_path(ray, if moving { 0.0 } else { b.angle() }, 1.0, level, ear)
+        let x1: f32 = 0.0
+        let y1: f32 = 0.0
+        for i in 0..count {
+            if moving && i % PATH_HOP == 0 {
+                let (angle, distance) = path_at(b.path.view_of(), audio.frame_to_ns(i, audio.SR))
+                p = ray_path(ray, angle, distance, level, ear)
+            }
+            let at = i.to_f64() - p.delay
+            if at < 1.0 { continue }
+            let x = if moving { between(src, at, ray) } else { heard_at(src, (at + 0.5).to_u64(), ray) }
+            let y = p.b0 * x + p.b1 * x1 - p.a1 * y1
+            x1 = x
+            y1 = y
+            out[(i % frames) * 2 + ear] += y
+        }
+    }
+}
+
+priv fn heard_at(src: [f32], i: u64, ray: Ray) -> f32 { src[i * 2] * ray.left + src[i * 2 + 1] * ray.right }
+
+/// The signal between two frames, on a cubic curve, so a moving source glides.
+priv fn between(src: [f32], at: f64, ray: Ray) -> f32 {
+    let i = at.to_u64()
+    if i < 1 || i * 2 + 5 >= src.len { return 0.0 }
+    let u = (at - i.to_f64()).to_f32()
+    let a = heard_at(src, i - 1, ray)
+    let b = heard_at(src, i, ray)
+    let c = heard_at(src, i + 1, ray)
+    let d = heard_at(src, i + 2, ray)
+    b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)))
+}
+
+/// Sums the buses for headphones, folding a loop tail onto the head. Unmastered.
+pub fn Mix.sum_headphones(m: Mix) -> audio.Buffer {
+    let frames = audio.ns_to_frame(m.dur_ns, audio.SR)
+    let long = audio.ns_to_frame(m.render_ns(), audio.SR)
+    let out: Vec<f32> = Vec.filled(frames * 2, 0.0)
+    if frames == 0 { return audio.Buffer { sample_rate: audio.SR, samples: out } }
+    let room = audio.Buffer.silent(audio.SR, long)
+    let low = audio.CytomicSvf.new(90.0, 0.707)
+    let bass: Vec<f32> = Vec.filled(long, 0.0)
+    for b in m.buses {
+        let spread = if b.path.len() > 0 { if b.place is .Some(p) { p.spread } else { 12.0 } } else { b.half_width() }
+        trace(mut out, b, Ray { left: 1.0, right: 0.0, turn: -spread }, frames)
+        trace(mut out, b, Ray { left: 0.0, right: 1.0, turn: spread }, frames)
+        for w in 0..4 { trace(mut out, b, Ray { left: 0.5, right: 0.5, turn: 0.0, wall: .Some(w) }, frames) }
+        let lfe = if b.place is .Some(p) { p.lfe } else { 0.0f32 }
+        for i in 0..std.num.min(b.audio.frames(), long) {
+            room.samples[i * 2] += b.audio.samples[i * 2] * b.ambience
+            room.samples[i * 2 + 1] += b.audio.samples[i * 2 + 1] * b.ambience
+            bass[i] += (b.audio.samples[i * 2] + b.audio.samples[i * 2 + 1]) * lfe
+        }
+    }
+    let hall = audio.HouseholderFdnReverb.new(2.2, 32.0, 0.6)
+    for i in 0..long {
+        let (l, r) = hall.step(room.samples[i * 2], room.samples[i * 2 + 1], (i & 63) == 0)
+        let deep = low.step(audio.SvfMode.LowPass, bass[i])
+        out[(i % frames) * 2] += l * 0.6 + deep
+        out[(i % frames) * 2 + 1] += r * 0.6 + deep
+    }
+    audio.Buffer { sample_rate: audio.SR, samples: out }
+}
+
+/// The delivered headphone master, at the loudness target of the stereo one.
+pub fn Piece.bounce_headphones(p: Piece) -> audio.Buffer { p.finish(p.mix.sum_headphones()) }
+
+priv fn ear_energy(b: audio.Buffer, ear: u64, from: u64, to: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in from..to { let x = b.samples[i * 2 + ear].to_f64(); sum += x * x }
+    sum
+}
+
+/// Noise on one bus at `angle`, heard through the headphones.
+priv fn headphone_probe(angle: f64) -> audio.Buffer {
+    let noise = audio.Buffer.silent(audio.SR, 24_000)
+    let rng: u64 = 77
+    for i in 0..24_000 { let x = audio.rng_bipolar(mut rng) * 0.1; noise.samples[i * 2] = x; noise.samples[i * 2 + 1] = x }
+    let mix = Mix.new(500_000_000)
+    mix.insert("n", move noise, BusOptions { place: .Some(Place { angle, spread: 0.0 }) })
+    mix.sum_headphones()
+}
+
+/// Frames by which the right ear hears a sound before the left one, from the direct sound alone.
+priv fn ear_lead(angle: f64) -> f64 { ear_path(angle, 0, 0.0, 1.0).delay - ear_path(angle, 1, 0.0, 1.0).delay }
+
+/// How much louder the right ear hears than the left, in dB.
+priv fn ear_tilt(b: audio.Buffer) -> f64 { 10.0 * std.f64.log10(ear_energy(b, 1, 0, 24_000) / ear_energy(b, 0, 0, 24_000)) }
+
+test "headphones: the near ear hears more, and sooner" {
+    let right = headphone_probe(90.0)
+    let left = headphone_probe(-90.0)
+    let front = headphone_probe(0.0)
+    assert ear_tilt(right) > 5.0 && ear_tilt(left) < -5.0 && ear_tilt(front).abs() < 1.0
+    // A head is about 0.65 ms wide.
+    assert ear_lead(90.0) > 28.0 && ear_lead(90.0) < 34.0 && ear_lead(0.0).abs() < 0.01 && (ear_lead(90.0) + ear_lead(-90.0)).abs() < 0.01
+    // Behind is darker than ahead, as loud in the bass.
+    let ahead = ear_path(0.0, 0, 0.0, 1.0)
+    let behind = ear_path(180.0, 0, 0.0, 1.0)
+    assert behind.b0 < ahead.b0 * 0.9 && ((behind.b0 + behind.b1) - (ahead.b0 + ahead.b1)).abs() < 0.0001
+}
+
+test "headphones: a circling sound passes both ears without a click" {
+    let mix = Mix.new(2_000_000_000)
+    let tone = audio.Buffer.silent(audio.SR, 96_000)
+    for i in 0..96_000 { let x = 0.1 * std.f64.sin(i.to_f64() * 1_000.0 * std.f64.TAU / 48_000.0).to_f32(); tone.samples[i * 2] = x; tone.samples[i * 2 + 1] = x }
+    mix.insert("fly", move tone, BusOptions {})
+    mix.travel("fly", [Waypoint { at_ns: 0, angle: 0.0 }, Waypoint { at_ns: 2_000_000_000, angle: 360.0 }])?
+    let out = mix.sum_headphones()
+    assert ear_energy(out, 1, 20_000, 28_000) > ear_energy(out, 0, 20_000, 28_000) * 1.5
+    assert ear_energy(out, 0, 68_000, 76_000) > ear_energy(out, 1, 68_000, 76_000) * 1.5
+    let step: f32 = 0.0
+    for i in 2_000..95_000 { step = std.num.max(step, (out.samples[i * 2] - out.samples[i * 2 - 2]).abs()) }
+    assert step < 0.05
+}

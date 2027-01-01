@@ -14,6 +14,7 @@ DEST="$ROOT/.toolchain/blood-${REV}"
 TOP_DIRS=(audio image)
 MEMBERS=(pkg/audio pkg/audio/sfx pkg/image)
 
+ARCHIVE=tar.gz
 case "$(uname -sm)" in
   "Darwin arm64")
     HOST=macos-arm64
@@ -24,6 +25,11 @@ case "$(uname -sm)" in
   "Linux aarch64")
     HOST=linux-arm64
     EXPECTED_SHA256="db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387" ;;
+  MINGW*x86_64|MSYS*x86_64)
+    # Git Bash on Windows.
+    HOST=windows-x86_64
+    ARCHIVE=zip
+    EXPECTED_SHA256="cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec" ;;
   *)
     echo "install-toolchain.sh: no toolchain for $(uname -sm); see docs/setup.md" >&2
     exit 1 ;;
@@ -60,14 +66,16 @@ fi
 trap 'rm -rf "$STAGE"' EXIT
 
 if ! ready; then
-  name="blood-${VER}-${HOST}.tar.gz"
+  name="blood-${VER}-${HOST}.${ARCHIVE}"
   echo "Downloading $name from $REPO..." >&2
   curl -fsSL --proto '=https' --tlsv1.2 -o "$STAGE/$name" \
     "https://github.com/$REPO/releases/download/v${VER}/$name"
   verify_sha "$EXPECTED_SHA256" "$STAGE/$name"
   mkdir -p "$STAGE/toolchain/bin" "$STAGE/src"
-  tar -xzf "$STAGE/$name" -C "$STAGE/toolchain/bin"
-  chmod +x "$STAGE/toolchain/bin/blood"
+  if [[ "$ARCHIVE" == zip ]]; then unzip -q "$STAGE/$name" -d "$STAGE/toolchain/bin"; else
+    tar -xzf "$STAGE/$name" -C "$STAGE/toolchain/bin"
+    chmod +x "$STAGE/toolchain/bin/blood"
+  fi
   chmod go-w "$STAGE/toolchain" "$STAGE/toolchain/bin"
 
   echo "Downloading pinned packages (${BLOOD_SHA:0:9})..." >&2

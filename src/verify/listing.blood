@@ -22,12 +22,12 @@ pub fn Form.position(f: Form, ns: u64) -> (u32, f64) {
         let mid = 0.5 * (lo + hi)
         if f.tempo.ns(mid) < ns { lo = mid } else { hi = mid }
     }
-    let per = f.grid.beats_per_bar.to_f64()
     // A sixty-fourth of slack, so a humanized downbeat is not listed in the bar before.
     let rel = hi - f.pickup_beats + 0.0625
     if rel < 0.0 { return (0u32, hi + 1.0) }
-    let bar = (rel / per).to_u32()
-    (bar + 1u32, std.num.max(rel - 0.0625 - bar.to_f64() * per, 0.0) + 1.0)
+    let bar = 1u32
+    while rel >= f.bar_beats(bar) { rel -= f.bar_beats(bar); bar += 1u32 }
+    (bar, std.num.max(rel - 0.0625, 0.0) + 1.0)
 }
 
 priv fn round2(x: f64) -> f64 { std.f64.floor(x * 100.0 + 0.5) / 100.0 }

@@ -36,8 +36,11 @@ pub trait Composer {
 }
 
 /// The delivered master.
-pub fn Piece.bounce(p: Piece) -> audio.Buffer {
-    let raw = p.mix.sum()
+pub fn Piece.bounce(p: Piece) -> audio.Buffer { p.finish(p.mix.sum()) }
+
+/// Masters a stereo sum the way the piece asks for.
+fn Piece.finish(p: Piece, move sum: audio.Buffer) -> audio.Buffer {
+    let raw = move sum
     match p.kind {
         .Loop => audio.master_loop(raw, p.target.lufs, p.target.ceiling_dbtp, 500.0)
         .Song => {

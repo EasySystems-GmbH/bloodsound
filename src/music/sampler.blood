@@ -7,6 +7,8 @@ pub struct SampleLayer {
     /// Highest MIDI velocity this layer answers.
     pub vel_hi: u8
     pub takes: Vec<str>
+    /// Correction for a layer that stands in for a louder or softer one.
+    pub gain_db: f32 = 0.0
     /// Semitones each take sounds above the zone's `root`, when the takes differ.
     pub shifts: Vec<f64> = []
 }
@@ -49,6 +51,8 @@ pub struct SampleMap {
     /// Pack folder below `assets/instruments`.
     pub pack: str
     pub zones: Vec<SampleZone>
+    /// The General MIDI program that comes closest, counted from 0, for written scores.
+    pub program: u8 = 0
     /// Seconds to fall silent after a key is released.
     pub release_s: f32 = 0.3
     /// Drums: ignore note lengths and pitch.
@@ -62,6 +66,12 @@ pub struct SampleMap {
     pub evened: bool = false
     /// Recordings for other ways to start a note. Without a matching set the note is just shorter.
     pub strokes: Vec<StrokeSet> = []
+    /// The first key without a damper; from here up notes ring out.
+    pub undamped_from: u8 = 128
+    /// Level of a grand's own noises: keys, dampers, pedal and open strings. `1` is as recorded.
+    pub action: f32 = 0.0
+    /// Another vowel than the one recorded.
+    pub voice: Option<VoiceShape> = .None
     /// Keys that silence each other, such as the strokes of a hi-hat.
     pub choke: Vec<u8> = []
 }
@@ -80,7 +90,9 @@ pub struct Sampler {
     pub map: SampleMap
     pub clips: Vec<Clip>
     /// Pedal changes, as for `Piano`.
-    pub pedal_ns: Vec<u64> = []
+    pub pedal: Vec<PedalMark> = []
+    /// Off for a second bus under the same pedal.
+    pub pedal_heard: bool = true
 }
 
 priv fn even_layer(i: u64, count: u64) -> u8 { ((i + 1) * 127 / count).to_u8() }
@@ -101,7 +113,25 @@ pub fn grand_map() -> SampleMap {
             root: root.to_u8(), layers
         })
     }
-    SampleMap { pack: "salamander", zones, release_s: 0.35 }
+    SampleMap { pack: "salamander", zones, release_s: 0.35, undamped_from: 89u8, action: 1.0 }
+}
+
+/// How loud each of the sixteen layers was recorded, in dB.
+priv const LAYER_DB: [f32; 16] = [-36.6, -32.3, -30.1, -28.8, -27.7, -26.5, -25.6, -24.9, -23.7, -22.8, -21.8, -20.9, -20.4, -19.0, -18.0, -17.3]
+
+/// The same grand from the `starter` pack: four of the sixteen layers, levelled to stand in for the others.
+/// The host uses it by itself when the full pack is missing.
+pub fn small_grand_map() -> SampleMap {
+    let map = grand_map()
+    for z in 0..map.zones.len() {
+        for v in 0..16 {
+            let kept: u64 = if v < 4 { 2 } else if v < 7 { 5 } else if v < 11 { 9 } else { 13 }
+            map.zones[z].layers[v].takes[0] = map.zones[z].layers[kept].takes[0].clone()
+            map.zones[z].layers[v].gain_db = LAYER_DB[v] - LAYER_DB[kept]
+        }
+    }
+    map.pack = "starter"
+    map
 }
 
 /// Plucked 1958 double bass, C1 to A3, three velocities and up to four takes (D. Smolken, CC0).
@@ -127,7 +157,7 @@ pub fn double_bass_map() -> SampleMap {
         let key_hi = if z + 1 == roots.len() { 127u8 } else { let (_, above) = roots[z + 1]; (root + above) / 2u8 }
         zones.push(SampleZone { key_lo, key_hi, root, layers })
     }
-    SampleMap { pack: "doublebass", zones, release_s: 0.22 }
+    SampleMap { pack: "doublebass", zones, program: 32u8, release_s: 0.22 }
 }
 
 /// Jazz kit played with sticks, heard from the overhead microphones (Virtuosity Drums, CC0).
@@ -166,6 +196,8 @@ pub struct SampleUse {
     pub swell_db: f32 = 0.0
     /// The next note is slurred to this one.
     pub joins: bool = false
+    /// Filters that turn the recorded vowel into another one.
+    pub shape: Vec<Reshape> = []
     /// Semitones from this pitch back to the one a slurred note comes from.
     pub glide: Option<f64> = .None
     /// Output frames from the strike to the release, and to silence.
@@ -173,12 +205,15 @@ pub struct SampleUse {
     pub sounding: u64
     /// How often this key was played before.
     pub turn: u64
+    /// Frames after the strike at which a half pedal touches the string, and what it takes, in dB.
+    pub touches: Vec<u64> = []
+    pub touch_db: f32 = 0.0
 }
 
 priv const WHOLE_CLIP: u64 = 48_000 * 60
 
 /// Resolves every note of a part, in order. `.None` means no zone covers the key.
-pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Option<SampleUse>> {
+pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal: [PedalMark]) -> Vec<Option<SampleUse>> {
     let out: Vec<Option<SampleUse>> = []
     let turns: Vec<u64> = Vec.filled(128, 0)
     for n in notes {
@@ -193,9 +228,10 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
                 if vel > l.vel_hi || l.takes.is_empty() { continue }
                 let turn = turns[key.to_u64()]
                 turns[key.to_u64()] += 1
-                let held = if m.one_shot { choke_after(m, notes, n, key) } else {
-                    audio.ns_to_frame(pedalled_off(n.at_ns + n.dur_ns, pedal_ns, n.at_ns + 30_000_000_000) - n.at_ns, audio.SR)
-                }
+                let off_ns = if key >= m.undamped_from { n.at_ns + 30_000_000_000 } else { pedalled_off(n.at_ns + n.dur_ns, pedal, n.at_ns + 30_000_000_000) }
+                let held = if m.one_shot { choke_after(m, notes, n, key) } else { audio.ns_to_frame(off_ns - n.at_ns, audio.SR) }
+                let touches: Vec<u64> = []
+                if key < m.undamped_from { for at in half_pedals(n.at_ns + n.dur_ns, off_ns, pedal) { touches.push(audio.ns_to_frame(at - n.at_ns, audio.SR)) } }
                 let play = if wanted.is_some() || m.evened { Playback.Struck } else if m.sustained { Playback.Held } else { Playback.AsRecorded }
                 let release_s = m.release_s
                 let level = if play is .AsRecorded { 0.0f32 } else { velocity_db(n.vel) }
@@ -213,7 +249,8 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
                     pack: if wanted is .Some(s) { m.strokes[s].pack.clone() } else { m.pack.clone() }
                     file: l.takes[take].clone(), play
                     step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64() - z.tuned - shift) / 12.0) }
-                    gain: audio.db_to_lin(z.gain_db + level), held, sounding: held + fade, turn
+                    gain: audio.db_to_lin(z.gain_db + l.gain_db + level), held, sounding: held + fade, turn, touches, touch_db: half_pedal_db(n.midi)
+                    shape: if m.voice is .Some(v) { v.filters(std.f64.exp2((n.midi.to_f64() - z.root.to_f64() - z.tuned - shift) / 12.0), 440.0 * std.f64.exp2((n.midi.to_f64() - 69.0) / 12.0)) } else { [] }
                     joins: play is .Held && n.into_next
                     swell_db: if play is .Held { velocity_db(n.vel + n.swell) - velocity_db(n.vel) } else { 0.0 }
                     glide: if play is .Held { if n.from_midi is .Some(from) { Option.Some((from - n.midi).to_f64()) } else { Option.None } } else { Option.None }
@@ -318,7 +355,7 @@ impl Instrument for Sampler {
 /// depends on the music alone, never on the machine.
 pub fn Sampler.shares(i: Sampler, notes: [Note]) -> u64 {
     let frames: u64 = 0
-    for found in i.map.uses(notes, i.pedal_ns.view_of()) {
+    for found in i.map.uses(notes, i.pedal.view_of()) {
         if found is .Some(u) { if !i.map.one_shot { frames += u.sounding } }
     }
     std.num.min(1 + frames / (audio.SR.to_u64() * 240), 8)
@@ -327,7 +364,7 @@ pub fn Sampler.shares(i: Sampler, notes: [Note]) -> u64 {
 /// Every `shares`-th note, counted from `share`. All shares added up are the whole part.
 pub fn Sampler.play_share(i: Sampler, notes: [Note], dur_ns: u64, share: u64, shares: u64) -> audio.Buffer {
     let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
-    let uses = i.map.uses(notes, i.pedal_ns.view_of())
+    let uses = i.map.uses(notes, i.pedal.view_of())
     for k in 0..notes.len {
         if k % shares != share { continue }
         if uses[k] is .Some(u) {
@@ -338,8 +375,16 @@ pub fn Sampler.play_share(i: Sampler, notes: [Note], dur_ns: u64, share: u64, sh
             } }
         }
     }
+    let after = i.map.action_uses(notes, i.pedal.view_of(), i.pedal_heard)
+    for k in 0..after.len() {
+        if k % shares != share { continue }
+        for c in i.clips { if c.file == after[k].1.file { lay(mut out, c, after[k].1, audio.ns_to_frame(after[k].0, audio.SR)); break } }
+    }
     out
 }
+
+/// Frames a half pedal takes to damp a string as far as it does.
+const HALF_FRAMES: u64 = 1_920
 
 priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
     let frames = c.audio.frames()
@@ -355,6 +400,7 @@ priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
         let (l, r) = if direct { (c.audio.samples[here * 2], c.audio.samples[here * 2 + 1]) }
             else { filter.read(c.audio.samples.view_of(), at) }
         let gain = u.gain / c.level * std.num.min(t.to_f32() / ramp, 1.0)
+        for at in u.touches { if t > at { gain *= audio.db_to_lin(u.touch_db * std.num.min((t - at).to_f32() / HALF_FRAMES.to_f32(), 1.0)) } }
         if t > u.held {
             // The damper: 60 dB over the fade, and exactly silent at its end.
             let x = (t - u.held).to_f64() / fade
@@ -386,6 +432,21 @@ priv fn sing(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64, attack_s:
     let bend = std.num.clamp(u.glide ?? 0.0, -1.0, 1.0) * 0.6
     let fade = std.num.max(u.sounding - u.held, 1).to_f32()
     let gain = u.gain / c.level
+    // A vowel changes the level; a short trial run evens it out.
+    let shape = u.shape.clone()
+    if shape.len() > 0 {
+        let before: f64 = 1.0e-12
+        let after: f64 = 1.0e-12
+        for t in 0..9_600 {
+            let (l, r) = filter.read(src, first + t.to_f64() * step)
+            let (a, b) = reshape(mut shape, l, r)
+            if t < 960 { continue }
+            before += (l * l + r * r).to_f64()
+            after += (a * a + b * b).to_f64()
+        }
+        gain *= std.f64.sqrt(before / after).to_f32()
+        shape = u.shape.clone()
+    }
     for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
         let at = first + t.to_f64() * step
         if bend != 0.0 { at += slide(t.to_f64(), bend) * step }
@@ -397,6 +458,7 @@ priv fn sing(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64, attack_s:
             l = l * std.f32.cos(x) + l2 * std.f32.sin(x)
             r = r * std.f32.cos(x) + r2 * std.f32.sin(x)
         }
+        if shape.len() > 0 { let v = reshape(mut shape, l, r); l = v.0; r = v.1 }
         let g = gain * (if slurred { crossed(t.to_f32() / attack) } else { ease(t.to_f32() / attack) })
         if u.swell_db != 0.0 { g *= audio.db_to_lin(u.swell_db * std.num.min(t.to_f32() / std.num.max(u.held, 1).to_f32(), 1.0)) }
         if t > u.held {

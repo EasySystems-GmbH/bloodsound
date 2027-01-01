@@ -18,15 +18,20 @@ usage: bloodsound <command>
   catalog <words>            search instruments, effects and helpers by name or contract
   verify <piece> [flags]     build, measure, print findings; exits 1 unless CLEAN
   render <piece> [FILE]      write the master (.wav, or .mp3/.m4a/.flac/.ac3/.eac3 through ffmpeg);
-                             --surround writes 5.1
+                             --surround writes 5.1, --headphones places every bus around the head
   play <piece>               render and play it
   video <piece> [FILE.mp4]   film the notes around the listener, with 5.1 sound (needs ffmpeg);
-                             --stereo for phones and the web, --artist NAME
+                             --stereo for phones and the web, --headphones for two ears, --artist NAME
   cover <piece> [FILE.png]   draw a square cover; --wide for 16:9, --at SECONDS, --artist NAME
   picture <piece> [FILE]     draw waveform, spectrogram, piano roll and bus activity
   notes <piece>              print every written note with bar, beat, pitch and velocity
+  score <piece> [FILE]       write the notes as .musicxml for MuseScore and others, or .mid
   params <piece>             list the controls --set accepts
   stems <piece> [DIR]        write one WAV per bus
+  compare <piece> [FLAGS] --vs [FLAGS]
+                             render two versions, bring them to the same loudness, name the differences
+                             and write both in turns to renders/<piece>.compare.wav
+  compare <A.wav> <B.wav>    the same for two files
   inspect <file>             measure any WAV or FLAC, e.g. a reference track
   new <name>                 start a piece from the template
   import <file> <name>       turn a MIDI, MusicXML or .mxl file into the source of a new piece
@@ -92,13 +97,13 @@ render() {
   echo "$out" >&2
 }
 
-# video PIECE FILE [--stereo] [FLAGS]: the picture goes to ffmpeg through a pipe, the sound through a file.
+# video PIECE FILE [--stereo|--headphones] [FLAGS]: the picture goes to ffmpeg through a pipe, the sound through a file.
 video() {
   local piece="$1" out="$2" wide=--surround arg flags=() work codec=(-c:a ac3 -b:a 640k)
   shift 2
   [[ "$out" == *.mp4 ]] || die "'$out' must end in .mp4"
   command -v ffmpeg >/dev/null || die "writing a video needs ffmpeg"
-  for arg in "$@"; do if [[ "$arg" == --stereo ]]; then wide=""; codec=(-c:a aac -b:a 256k); else flags+=("$arg"); fi; done
+  for arg in "$@"; do if [[ "$arg" == --stereo ]]; then wide=""; codec=(-c:a aac -b:a 256k); elif [[ "$arg" == --headphones ]]; then wide=--headphones; codec=(-c:a aac -b:a 256k); else flags+=("$arg"); fi; done
   build "$piece"
   mkdir -p "$(dirname "$out")"
   work="$(mktemp -d)"
@@ -109,6 +114,32 @@ video() {
       -vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
       -c:v libx264 -preset fast -crf 18 -pix_fmt yuv420p "$work/picture.mp4"
   ffmpeg -v error -y -i "$work/picture.mp4" -i "$work/sound.wav" -map 0:v -map 1:a -c:v copy "${codec[@]}" -movflags +faststart "$out"
+  echo "$out" >&2
+}
+
+# compare PIECE [FLAGS] --vs [FLAGS], or compare A B: everything else goes to the two renders.
+compare() {
+  need_toolchain
+  (cd "$ROOT" && mkdir -p target && "$BLOOD" build src/cli/compare.blood -o target/compare >/dev/null)
+  if [[ $# == 2 && -f "$1" && -f "$2" ]]; then
+    "$ROOT/target/compare" "$1" "$2" --out "$ROOT/renders/compare.wav"
+    echo "$ROOT/renders/compare.wav" >&2
+    return
+  fi
+  local piece="$1" arg side=a first=() second=() work out
+  shift
+  for arg in "$@"; do
+    if [[ "$arg" == --vs ]]; then side=b; elif [[ "$side" == a ]]; then first+=("$arg"); else second+=("$arg"); fi
+  done
+  [[ "$side" == b ]] || die "compare needs --vs between the flags of the two versions"
+  build "$piece"
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  "$ROOT/target/$piece" --render "$work/a.wav" ${first[@]+"${first[@]}"}
+  "$ROOT/target/$piece" --render "$work/b.wav" ${second[@]+"${second[@]}"}
+  out="$ROOT/renders/$piece.compare.wav"
+  "$ROOT/target/compare" "$work/a.wav" "$work/b.wav" --out "$out"
   echo "$out" >&2
 }
 
@@ -235,15 +266,16 @@ case "$command" in
     need_toolchain; [[ $# -gt 0 ]] || die "inspect needs a WAV file"
     (cd "$ROOT" && mkdir -p target && "$BLOOD" build src/cli/inspect.blood -o target/inspect >/dev/null)
     "$ROOT/target/inspect" "$@" ;;
+  compare) [[ $# -gt 1 ]] || die "compare needs a piece and --vs, or two files"; compare "$@" ;;
   new) [[ $# == 1 ]] || die "new needs one name"; new_piece "$1" ;;
   import) [[ $# == 2 ]] || die "import needs a file and a name"; import_piece "$@" ;;
   verify|notes|params)
     [[ $# -gt 0 ]] || die "$command needs a piece"
     piece="$1"; shift; run_piece "$piece" "--$command" "$@" ;;
-  render|picture|stems)
+  render|picture|stems|score)
     [[ $# -gt 0 ]] || die "$command needs a piece"
     piece="$1"; shift
-    case "$command" in render) out="$ROOT/renders/$piece.wav" ;; picture) out="$ROOT/renders/$piece.png" ;; stems) out="$ROOT/renders/$piece" ;; esac
+    case "$command" in render) out="$ROOT/renders/$piece.wav" ;; picture) out="$ROOT/renders/$piece.png" ;; stems) out="$ROOT/renders/$piece" ;; score) out="$ROOT/renders/$piece.musicxml" ;; esac
     if [[ $# -gt 0 && "$1" != -* ]]; then out="$(absolute "$1")"; shift; fi
     if [[ "$command" == render ]]; then render "$piece" "$out" "$@"; else run_piece "$piece" "--$command" "$out" "$@"; echo "$out" >&2; fi ;;
   video|cover)
@@ -257,6 +289,7 @@ case "$command" in
     piece="$1"; shift; out="$ROOT/renders/$piece.wav"; render "$piece" "$out" "$@"
     if command -v afplay >/dev/null; then afplay "$out"
     elif command -v ffplay >/dev/null; then ffplay -v error -nodisp -autoexit "$out"
+    elif command -v powershell.exe >/dev/null; then powershell.exe -NoProfile -Command "(New-Object Media.SoundPlayer '$(cygpath -w "$out")').PlaySync()"
     else die "no player found (afplay or ffplay); the file is $out"; fi ;;
   check)
     [[ $# == 0 || "$*" == --all ]] || die "check takes only --all"

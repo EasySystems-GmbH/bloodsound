@@ -22,7 +22,7 @@ pub fn perform_orders(mut m: Mix) needs { std.sys.Fs, std.sys.Env, std.tasks.Tas
         let samplers: Vec<Sampler> = []
         for i in now {
             let .Some(wanted) = m.buses[i].recording.clone() else { continue }
-            samplers.push(load_sampler(wanted.map.clone(), m.buses[i].notes.view_of(), wanted.pedal_ns.view_of())?)
+            samplers.push(load_sampler(wanted.map.clone(), m.buses[i].notes.view_of(), wanted.pedal.view_of(), wanted.pedal_heard)?)
         }
         let jobs: Vec<(u64, u64, u64)> = []
         let starts: Vec<u64> = [0]
@@ -40,13 +40,19 @@ pub fn perform_orders(mut m: Mix) needs { std.sys.Fs, std.sys.Env, std.tasks.Tas
 }
 
 /// Loads what `notes` need from `map`.
-priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sampler needs { std.sys.Fs, std.sys.Env } fails { Error } {
+priv fn load_sampler(move map: SampleMap, notes: [Note], pedal: [PedalMark], pedal_heard: bool) -> Sampler needs { std.sys.Fs, std.sys.Env } fails { Error } {
     let home = std.sys.Env.var("BLOODSOUND_HOME") ?? "."
     let files: Vec<str> = []
     let packs: Vec<str> = []
     let plays: Vec<Playback> = []
     let frames: Vec<u64> = []
-    for found in map.uses(notes, pedal_ns) {
+    let full = std.sys.Fs.exists("$home/assets/instruments/salamander/.commit") catch { std.sys.IoError { .. } => false }
+    let small = std.sys.Fs.exists("$home/assets/instruments/starter/.commit") catch { std.sys.IoError { .. } => false }
+    if map.pack == "salamander" && !full && small { map = small_grand_map() }
+    let wanted = map.uses(notes, pedal)
+    let after = map.action_uses(notes, pedal, pedal_heard)
+    for i in 0..after.len() { wanted.push(.Some(after[i].1.clone())) }
+    for found in wanted {
         let .Some(u) = found else { fail err(ErrorKind.Music, "a note is outside the range of '${map.pack}'") }
         // A little extra for the recorded silence before the strike.
         let need = (u.sounding.to_f64() * u.step).to_u64() + 12_000
@@ -61,7 +67,7 @@ priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sam
         let buf = read_recording("$home/assets/instruments/${packs[i]}/${files[i]}", packs[i], frames[i])?
         clips.push(Clip.prepare(files[i], move buf, plays[i]))
     }
-    Sampler { map: move map, clips, pedal_ns: pedal_ns.to_vec() }
+    Sampler { map: move map, clips, pedal: pedal.to_vec(), pedal_heard }
 }
 
 priv fn read_recording(path: str, pack: str, frames: u64) -> audio.Buffer needs { std.sys.Fs } fails { Error } {

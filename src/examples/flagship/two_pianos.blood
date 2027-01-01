@@ -80,12 +80,12 @@ priv fn pianist(form: bloodsound.Form, lines: [Lines], seed: u64) -> Pianist fai
 
 priv fn Talk.seat(c: Talk, mut mix: bloodsound.Mix, side: str, p: Pianist, bright: f32, pan: f64) {
     let fx = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.8 }
-    let pedal = p.chords.pedal_ns.view_of()
+    let pedal = p.chords.pedal.view_of()
     for (hand, notes, gain_db) in [("voice", p.voice.notes.clone(), 0.0f32), ("chords", p.chords.notes.clone(), -2.0f32)] {
         let on = bloodsound.BusOptions { fx, gain_db, pan: (pan * c.apart).to_f32(), width: 0.5 }
         let name = "$side $hand"
         if c.sound == "recorded" { mix.play_recorded(name, notes.view_of(), bloodsound.grand_map(), pedal, on) }
-        else { mix.play(name, notes.view_of(), bloodsound.Piano { bright, pedal_ns: pedal.to_vec() }, on) }
+        else { mix.play(name, notes.view_of(), bloodsound.Piano { bright, pedal: pedal.to_vec() }, on) }
     }
 }
 

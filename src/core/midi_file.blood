@@ -27,7 +27,7 @@ priv fn MidiReader.varied(mut r: MidiReader) -> u64 fails { Error } {
 }
 
 /// What one MIDI channel of one track has collected.
-priv struct MidiChannel { track: u64, channel: u8, program: u8, notes: Vec<ImportedNote>, open: Vec<(u8, u64, f32)> }
+priv struct MidiChannel { track: u64, channel: u8, program: u8, notes: Vec<ImportedNote>, open: Vec<(u8, u64, f32)>, pedal: Vec<(u64, bool)> }
 
 pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
     let r = MidiReader { bytes: bytes.to_vec(), at: 0 }
@@ -40,10 +40,8 @@ pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
     if division == 0 || division >= 32_768 { fail err(ErrorKind.Music, "the MIDI file counts film frames instead of beats") }
     r.at = 8 + header
     let score = ImportedScore {}
-    let meter: Option<u32> = .None
     let names: Vec<str> = []
     let channels: Vec<MidiChannel> = []
-    let pedal = false
     for t in 0..tracks {
         names.push("")
         if r.at + 8 > r.bytes.len() { break }
@@ -68,9 +66,7 @@ pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
                 if what == 0x58u8 && len >= 2 {
                     let count = r.byte()?.to_u64()
                     let unit = r.byte()?
-                    let beats = bar_beats(count, if unit < 7u8 { 1u64 << unit.to_u64() } else { 0 })?
-                    if (meter ?? beats) != beats { fail err(ErrorKind.Music, "the meter changes during the piece; one meter per piece is supported") }
-                    meter = .Some(beats)
+                    score.add_time(tick, count, if unit < 7u8 { 1u64 << unit.to_u64() } else { 0 })?
                 }
                 r.at = from + len
                 continue
@@ -83,7 +79,7 @@ pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
             let b = if action == 12u8 || action == 13u8 { 0u8 } else { r.byte()? }
             let c = midi_channel(mut channels, t, status % 16u8)
             if action == 12u8 { channels[c].program = a & 127u8 }
-            if action == 11u8 && a == 64u8 && b >= 64u8 { pedal = true }
+            if action == 11u8 && a == 64u8 && b >= 64u8 { channels[c].pedal.push((tick, true)) } else if action == 11u8 && a == 64u8 { channels[c].pedal.push((tick, false)) }
             if action == 9u8 && b > 0u8 { channels[c].open.push((a, tick, b.to_f32() / 127.0)) }
             // A repeated note may start before its forerunner ends, so the oldest one ends first.
             if action == 8u8 || (action == 9u8 && b == 0u8) {
@@ -102,11 +98,10 @@ pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
     }
     for c in channels {
         if c.notes.is_empty() { continue }
-        score.tracks.push(ImportedTrack { name: names[c.track].clone(), program: c.program, drums: c.channel == 9u8, notes: c.notes.clone() })
+        score.tracks.push(ImportedTrack { name: names[c.track].clone(), program: c.program, drums: c.channel == 9u8, notes: c.notes.clone(), pedal: c.pedal.clone() })
     }
     if names.len() > 0 { score.title = names[0].clone() }
-    score.beats_per_bar = meter ?? 4u32
-    if pedal { score.remarks.push("The sustain pedal is not imported; add * marks where the harmony changes.") }
+    score.times.sort_by { (x: (u64, u32, u32), y: (u64, u32, u32)) -> Ordering => x.0.cmp(y.0) }
     if score.tracks.is_empty() { fail err(ErrorKind.Music, "the MIDI file holds no notes") }
     score.tempos.sort_by { (x: (u64, f64), y: (u64, f64)) -> Ordering => x.0.cmp(y.0) }
     score
@@ -114,14 +109,17 @@ pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
 
 priv fn midi_channel(mut all: Vec<MidiChannel>, track: u64, channel: u8) -> u64 {
     for i in 0..all.len() { if all[i].track == track && all[i].channel == channel { return i } }
-    all.push(MidiChannel { track, channel, program: 0u8, notes: [], open: [] })
+    all.push(MidiChannel { track, channel, program: 0u8, notes: [], open: [], pedal: [] })
     all.len() - 1
 }
 
-/// Quarter notes in a bar of `count`/`unit`. Fails when that is not a whole number.
-pub fn bar_beats(count: u64, unit: u64) -> u32 fails { Error } {
-    if unit == 0 || count == 0 || count * 4 % unit != 0 || count * 4 / unit > 16 { fail err(ErrorKind.Music, "$count/$unit time is not supported: a bar must hold 1 to 16 whole quarter notes") }
-    (count * 4 / unit).to_u32()
+/// Notes a time signature unless it only repeats the one in force.
+pub fn ImportedScore.add_time(mut s: ImportedScore, tick: u64, count: u64, unit: u64) fails { Error } {
+    if unit == 0 || unit > 32 || count == 0 || count > 64 || 384 % unit != 0 { fail err(ErrorKind.Music, "$count/$unit time is not supported") }
+    let last = s.times.len()
+    if last > 0 && s.times[last - 1].1.to_u64() == count && s.times[last - 1].2.to_u64() == unit { return }
+    let time = (tick, count.to_u32(), unit.to_u32())
+    if last > 0 && s.times[last - 1].0 == tick { s.times[last - 1] = time } else { s.times.push(time) }
 }
 
 /// Letters, digits, spaces and dashes of a name from outside, at most 40. Everything else could break
@@ -151,12 +149,12 @@ test "midi: running status, tempo, meter and a zero velocity as note-off" {
         0, 0x90, 60, 100, 0x83, 0x60, 60, 0, 0, 64, 80, 0x81, 0x70, 64, 0
     ] { file.push(b.to_u8()) }
     let s = read_midi(file.view_of())?
-    assert s.title == "Abc" && s.beats_per_bar == 3u32 && s.tempos == [(0u64, 60.0f64)]
+    assert s.title == "Abc" && s.times == [(0u64, 6u32, 8u32)] && s.tempos == [(0u64, 60.0f64)]
     assert s.tracks.len() == 1 && s.tracks[0].program == 40u8 && s.tracks[0].notes.len() == 2
     assert s.tracks[0].notes[0].len == 96 && s.tracks[0].notes[1].at == 96 && s.tracks[0].notes[1].len == 48
     file.truncate(40)
     assert (try read_midi(file.view_of())) is .Err(_)
     assert (try read_midi([1u8, 2u8, 3u8, 4u8])) is .Err(_)
-    assert (try bar_beats(7, 8)) is .Err(_)
+    assert (try s.add_time(0, 7, 5)) is .Err(_)
     assert plain_name(std.bytes.of_str("Für \"Elise\"}€x").view_of()) == "Für Elisex"
 }

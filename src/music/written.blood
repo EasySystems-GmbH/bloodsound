@@ -1,0 +1,177 @@
+/// The music of a piece as a score again: exact timing for MIDI, written values for MusicXML.
+namespace bloodsound
+
+/// Beats from the start of the piece to `ns`, by bisection over the performance clock.
+pub fn Form.beat_of(f: Form, ns: u64) -> f64 {
+    let lo: f64 = 0.0
+    let hi = f.beat_at(f.bars() + 2u32, 1.0)
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi)
+        if f.tempo.ns(mid) < ns { lo = mid } else { hi = mid }
+    }
+    hi
+}
+
+/// Who plays a bus: General MIDI program, and whether it is a drum kit.
+priv fn player(b: Bus) -> (u8, bool) {
+    if b.recording is .Some(r) { return (r.map.program, r.map.one_shot) }
+    if b.synth.is_some() { return (80u8, false) }
+    let name = b.name.lower()
+    (0u8, name.contains("drum") || name.contains("kit"))
+}
+
+priv fn Bus.pedal_marks(b: Bus) -> Vec<PedalMark> { if b.recording is .Some(r) { r.pedal.clone() } else { [] } }
+
+priv fn no_notes() -> Error { err(ErrorKind.Music, "this piece holds no written notes, only sounds") }
+
+/// The time signatures with the tick at which each one starts, `per` ticks to a quarter.
+priv fn Form.times_in(f: Form, per: f64) -> Vec<(u64, u32, u32)> {
+    let first = f.time_at(1u32)
+    let out: Vec<(u64, u32, u32)> = [((f.pickup_beats * per + 0.5).to_u64(), first.count, first.unit)]
+    for t in f.times { if t.bar > 1u32 { out.push(((f.beat_at(t.bar, 1.0) * per + 0.5).to_u64(), t.count, t.unit)) } }
+    out
+}
+
+/// The piece in written values. Times are put on the grid, so humanized notes come back onto their beat.
+pub fn Piece.written(p: Piece) -> ImportedScore fails { Error } {
+    let f = p.form
+    let per = IMPORT_TICKS.to_f64()
+    let s = ImportedScore { title: p.title.clone(), times: f.times_in(per), pickup: (f.pickup_beats * per + 0.5).to_u64(), exact: true }
+    s.tempos.push((0, f.tempo.bpm))
+    for r in f.tempo.ramps {
+        let from = bpm_at(f.tempo, r.from_beat)
+        let steps = std.num.max(std.f64.ceil(r.to_beat - r.from_beat), 1.0).to_u64()
+        for k in 1..steps + 1 {
+            let x = k.to_f64() / steps.to_f64()
+            s.tempos.push((((r.from_beat + (r.to_beat - r.from_beat) * x) * per + 0.5).to_u64(), from + (r.bpm - from) * x))
+        }
+    }
+    for h in f.tempo.holds { s.holds.push((h.beat * per + 0.5).to_u64()) }
+    for b in p.mix.buses {
+        if b.notes.is_empty() { continue }
+        let (program, drums) = player(b)
+        let t = ImportedTrack { name: b.name.clone(), program, drums }
+        for n in b.notes {
+            let at = f.beat_of(n.at_ns) * per
+            let len = std.num.max(f.beat_of(n.at_ns + n.dur_ns) * per - at, 1.0)
+            if n.stroke == Stroke.Short { len /= 0.45 } else if len > 100.0 && (len - std.f64.round(len / 24.0) * 24.0).abs() > 2.5 { len /= 0.95 }
+            t.notes.push(ImportedNote { at: (at + 0.5).to_u64(), len: (len + 0.5).to_u64(), midi: std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8(), vel: n.vel, stroke: if n.stroke == Stroke.Short { Stroke.Short } else { Stroke.Open } })
+        }
+        let _ = t.quantize()
+        for m in b.pedal_marks() {
+            let at = (f.beat_of(m.at_ns) * per + 0.5).to_u64()
+            if m.what == PedalMove.Half { continue }
+            let down = t.pedal.len() > 0 && t.pedal[t.pedal.len() - 1].1
+            if down { t.pedal.push((at, false)) }
+            if m.what == PedalMove.Change { t.pedal.push((at, true)) }
+        }
+        s.tracks.push(move t)
+    }
+    if s.tracks.is_empty() { fail no_notes() }
+    s
+}
+
+/// Quarter notes per minute at `beat`.
+priv fn bpm_at(t: Tempo, beat: f64) -> f64 {
+    let bpm = t.bpm
+    for r in t.ramps { if r.to_beat <= beat + 1.0e-9 { bpm = r.bpm } }
+    bpm
+}
+
+/// Beats between two tempo events of a written MIDI file.
+priv const CLOCK_STEP: f64 = 0.25
+
+/// The piece exactly as it is played, ramps, fermatas and humanized times included.
+pub fn Piece.played(p: Piece) -> PlayedScore fails { Error } {
+    let f = p.form
+    let per = MIDI_TICKS.to_f64()
+    let s = PlayedScore { title: p.title.clone() }
+    // A pickup is a short bar of its own.
+    if f.pickup_beats > 0.0 {
+        let sixteenths = std.num.max(std.f64.round(f.pickup_beats * 4.0), 1.0).to_u32()
+        s.times.push(if sixteenths % 4u32 == 0u32 { (0u64, sixteenths / 4u32, 4u32) } else if sixteenths % 2u32 == 0u32 { (0u64, sixteenths / 2u32, 8u32) } else { (0u64, sixteenths, 16u32) })
+    }
+    for t in f.times_in(per) { s.times.push(t) }
+    // The clock in short straight steps. `starts` is where each step begins for a MIDI player, which
+    // knows tempo in whole microseconds only.
+    let steps = std.f64.ceil(f.beat_at(f.bars() + 1u32, 1.0) / CLOCK_STEP).to_u64() + 1
+    let starts: Vec<f64> = [0.0]
+    let last: u64 = 0
+    for k in 0..steps {
+        let target = f.tempo.ns((k + 1).to_f64() * CLOCK_STEP).to_f64()
+        let us = std.num.clamp(std.f64.round((target - starts[k]) / CLOCK_STEP / 1000.0), 1.0, 16_777_215.0).to_u64()
+        if us + 1 >= last && us <= last + 1 { us = last }
+        if us != last { s.tempos.push((k * (per * CLOCK_STEP).to_u64(), us)); last = us }
+        starts.push(starts[k] + us.to_f64() * 1000.0 * CLOCK_STEP)
+    }
+    for b in p.mix.buses {
+        if b.notes.is_empty() { continue }
+        let (program, drums) = player(b)
+        let t = PlayedTrack { name: b.name.clone(), program, drums }
+        for n in b.notes {
+            let key = std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()
+            t.notes.push((clock_tick(starts.view_of(), n.at_ns), clock_tick(starts.view_of(), n.at_ns + n.dur_ns), key, std.num.clamp(n.vel * 127.0 + 0.5, 1.0, 127.0).to_u8()))
+        }
+        for m in b.pedal_marks() {
+            let at = clock_tick(starts.view_of(), m.at_ns)
+            t.pedal.push((at, if m.what == PedalMove.Half { 50u8 } else { 0u8 }))
+            if m.what != PedalMove.Lift { t.pedal.push((at + 24, 127u8)) }
+        }
+        s.tracks.push(move t)
+    }
+    if s.tracks.is_empty() { fail no_notes() }
+    s
+}
+
+/// The tick a MIDI player reaches at `ns`.
+priv fn clock_tick(starts: [f64], ns: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = starts.len - 1
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if starts[mid] <= ns.to_f64() { lo = mid } else { hi = mid }
+    }
+    let share = (ns.to_f64() - starts[lo]) / (starts[lo + 1] - starts[lo])
+    ((lo.to_f64() + share) * CLOCK_STEP * MIDI_TICKS.to_f64() + 0.5).to_u64()
+}
+
+priv fn written_probe() -> Piece fails { Error } {
+    let form = Form.in_time(96.0, 7u32, 8u32)?
+    form.pickup_beats = 0.5
+    form.change_time(3u32, 3u32, 4u32)?
+    let _ = form.push("A", 4u32)
+    form.ramp((3u32, 1.0), (4u32, 1.0), 60.0)
+    form.hold(2u32, 2.0, 1.0)
+    let part = Part.new()
+    part.write(form, 0, "C5:e | * C5:e3 D5:e3 E5:e3 [C4 G4]:h+e | F4:q' G4:h+e | C5:h~ C5:e D5:e | * [C4 E4 G4]:h.")?
+    part.humanize(5.0, 0.01, 3)
+    let mix = Mix.new(form.duration_ns())
+    mix.play_recorded("piano", part.notes.view_of(), grand_map(), part.pedal.view_of(), BusOptions {})
+    Piece { title: "Probe", form, mix }
+}
+
+test "written: a humanized part returns to its written values" {
+    let s = written_probe()?.written()?
+    let bars = s.bar_lines(1_200)?
+    let voices = s.tracks[0].write(bars.view_of())?
+    assert voices.len() == 1
+    assert voices[0].contains("C5:e | C5:e3 D5:e3 E5:e3 [C4 G4]:h+e | F4:q' G4:h+e | C5:h+e D5:e |") && voices[0].contains("[C4 E4 G4]:h. |")
+    let back = read_music_xml(s.to_music_xml()?)?
+    assert back.times == s.times && back.pickup == 48 && back.tracks[0].notes.len() == s.tracks[0].notes.len()
+}
+
+test "written: a MIDI player meets every note within a millisecond" {
+    let p = written_probe()?
+    let s = p.played()?
+    for i in 0..p.mix.buses[0].notes.len() {
+        let tick = s.tracks[0].notes[i].0
+        let ns: f64 = 0.0
+        for k in 0..s.tempos.len() {
+            let (from, us) = s.tempos[k]
+            let to = if k + 1 < s.tempos.len() { std.num.min(s.tempos[k + 1].0, tick) } else { tick }
+            if to > from { ns += (to - from).to_f64() * us.to_f64() * 1000.0 / MIDI_TICKS.to_f64() }
+        }
+        assert (ns - p.mix.buses[0].notes[i].at_ns.to_f64()).abs() < 1.0e6
+    }
+    assert read_midi(s.to_midi().view_of())?.tracks[0].notes.len() == p.mix.buses[0].notes.len()
+}

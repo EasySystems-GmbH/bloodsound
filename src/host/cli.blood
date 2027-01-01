@@ -13,6 +13,8 @@ pub struct PieceCli {
     pub picture: Option<str>
     @cli.Command(long: "notes", help: "Print every written note: bus, bar, beat, time, pitch, velocity")
     pub notes: bool
+    @cli.Command(long: "score", value_name: "FILE", help: "Write the notes as .musicxml for notation or .mid for a sequencer")
+    pub score: Option<str>
     @cli.Command(long: "params", help: "List the controls --set accepts, then exit")
     pub params: bool
     @cli.Command(long: "set", value_name: "NAME=VALUE", help: "Change a control; repeatable")
@@ -23,6 +25,8 @@ pub struct PieceCli {
     pub without: Vec<str>
     @cli.Command(long: "surround", help: "Render and verify the 5.1 mix; stems and picture stay stereo")
     pub surround: bool
+    @cli.Command(long: "headphones", help: "Render and verify the mix for headphones, with every bus around the head")
+    pub headphones: bool
     @cli.Command(long: "film", help: "Write the film to stdout as raw 1920x1080 RGB frames, 30 per second")
     pub film: bool
     @cli.Command(long: "cover", value_name: "FILE.png", help: "Draw a cover with the title; 1400x1400")
@@ -71,6 +75,7 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     if opts.only.len() > 0 { piece.mix.select(opts.only.view_of(), true)? }
     if opts.without.len() > 0 { piece.mix.select(opts.without.view_of(), false)? }
     if opts.notes { say(if opts.json { piece.notes_json() } else { piece.notes_text() })? }
+    if opts.score is .Some(path) { write_score(piece, path)? }
     let wants_film = opts.film || opts.cover.is_some()
     if opts.film && (opts.verify || opts.notes) { fail err(ErrorKind.Cli, "--film fills stdout; run --verify and --notes on their own") }
     if opts.stems.is_some() || opts.verify || opts.render.is_some() || opts.picture.is_some() || wants_film { perform_orders(mut piece.mix)? }
@@ -79,17 +84,18 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     }
     let wants_master = opts.verify || opts.render.is_some() || opts.picture.is_some() || wants_film
     if !wants_master {
-        if !opts.notes && opts.stems.is_none() { fail err(ErrorKind.Cli, "nothing to do; try --verify, --render out.wav, --picture out.png, --notes or --params") }
+        if !opts.notes && opts.stems.is_none() && opts.score.is_none() { fail err(ErrorKind.Cli, "nothing to do; try --verify, --render out.wav, --picture out.png, --notes or --params") }
         return 0u8
     }
     if opts.surround && opts.section.is_some() { fail err(ErrorKind.Cli, "--section cuts the stereo master; leave out --surround") }
+    if opts.surround && opts.headphones { fail err(ErrorKind.Cli, "--surround is for speakers and --headphones for two ears; choose one") }
     let wide: Option<Surround> = if opts.surround || wants_film { .Some(piece.bounce_surround()) } else { .None }
     if wants_film { if wide is .Some(s) { show_film(Film.new(piece, s, opts.artist ?? ""), opts)? } }
     if !opts.verify && opts.picture.is_none() && (opts.surround || opts.render.is_none()) {
         if wide is .Some(s) { if opts.render is .Some(path) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } }
         return 0u8
     }
-    let master = piece.bounce()
+    let master = if opts.headphones { piece.bounce_headphones() } else { piece.bounce() }
     if opts.render is .Some(path) {
         if opts.surround { if wide is .Some(s) { write_surround_wav(path, s.samples.view_of(), opts.bits)? } } else {
             let out = if opts.section is .Some(name) { excerpt(piece, master, name)? } else { master.clone() }
@@ -99,6 +105,7 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
     if opts.picture is .Some(path) { write_png(path, sound_picture(piece, master))? }
     if opts.verify {
         let v = inspect(piece, master)
+        if opts.headphones { v.for_headphones() }
         if opts.surround { if wide is .Some(s) {
             let w = inspect_surround(piece, s)
             say(if opts.json { "{\"stereo\":${v.to_json()},\"surround\":${w.to_json()}}" } else { "${v.to_text()}\n${w.to_text()}" })?
@@ -108,6 +115,14 @@ priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.E
         return if v.clean() { 0u8 } else { 1u8 }
     }
     0u8
+}
+
+/// The score in the format the name asks for.
+priv fn write_score(piece: Piece, path: str) needs { std.sys.Fs } fails { Error } {
+    let bytes = if path.ends_with(".mid") || path.ends_with(".midi") { piece.played()?.to_midi() } else if path.ends_with(".musicxml") || path.ends_with(".xml") { std.bytes.of_str(piece.written()?.to_music_xml()?) } else {
+        fail err(ErrorKind.Cli, "'$path' must end in .musicxml, .xml, .mid or .midi")
+    }
+    write_file(path, move bytes)?
 }
 
 /// Frames drawn before they are written, and how many threads draw them.

@@ -209,6 +209,10 @@ priv fn check_arrangement(mut v: Verdict, piece: Piece, master: audio.Buffer, fr
     }
 }
 
+/// Drops what does not apply to a headphone master: nobody hears it summed to mono, and the delays
+/// between the ears lower its correlation on purpose.
+pub fn Verdict.for_headphones(mut v: Verdict) { v.findings.retain { (f: Finding) -> bool => f.rule != "mono_cancel" } }
+
 pub fn Verdict.clean(v: Verdict) -> bool {
     for f in v.findings { if f.severity is .Error { return false } }
     true

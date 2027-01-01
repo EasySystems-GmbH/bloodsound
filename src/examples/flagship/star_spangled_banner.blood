@@ -66,12 +66,12 @@ impl bloodsound.Composer for Anthem {
         let mix = bloodsound.Mix.new(form.duration_ns())
         let on = bloodsound.BusOptions { fx: hall, width: 0.75 }
         if c.sound == "recorded" {
-            let pedal = left.pedal_ns.view_of()
+            let pedal = left.pedal.view_of()
             mix.play_recorded("right", right.notes.view_of(), bloodsound.grand_map(), pedal, on)
             mix.play_recorded("left", left.notes.view_of(), bloodsound.grand_map(), pedal, on)
         } else {
-            mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: hall })
-            mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: hall, gain_db: 1.0 })
+            mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: hall })
+            mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal: left.pedal.clone() }, bloodsound.BusOptions { fx: hall, gain_db: 1.0 })
         }
         bloodsound.Piece { title: "The Star-Spangled Banner", form, mix, target: bloodsound.Target { lufs: -18.0 } }
     }

@@ -17,19 +17,20 @@
 /// | `(` `)` | slur: the notes between are joined without new attacks |
 /// | `pizz` `arco` | pluck the strings; bow them again |
 /// | `*` | pedal change: damp everything, press again |
+/// | `*half` `*up` | half a change: the bass rings on; lift the pedal until the next `*` |
 /// | `\|` | bar line; the bar before it must be exactly full |
 namespace bloodsound
 
 pub struct Part {
     pub notes: Vec<Note>
-    /// Instants marked `*`, for instruments with a sustain pedal.
-    pub pedal_ns: Vec<u64>
+    /// What `*`, `*half` and `*up` mark, for instruments with a sustain pedal.
+    pub pedal: Vec<PedalMark>
     /// Sounding share of the written value for unmarked notes.
     pub gate: f64 = 0.95
 }
 
 pub fn Part.new() -> Part {
-    Part { notes: [], pedal_ns: [] }
+    Part { notes: [], pedal: [] }
 }
 
 priv const BEAT_EPS: f64 = 0.0001
@@ -142,7 +143,6 @@ priv fn Part.hairpin(mut p: Part, first: u64, from_ns: u64, to_ns: u64, from_vel
 /// Writes `text` from the start of `bar` (`0` is the pickup). Fails on an unknown token, a bar that is
 /// not exactly full, or music past the end of the form.
 pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } {
-    let meter = form.grid.beats_per_bar.to_f64()
     let at_bar = bar
     let beat: f64 = 0.0
     let vel: f32 = 0.62
@@ -155,7 +155,7 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
     // An open hairpin: first note, instant, grows.
     let pin: Option<(u64, u64, bool)> = .None
     for token in tokens(text) {
-        let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
+        let full = form.bar_beats(at_bar)
         if token == "|" {
             if (beat - full).abs() > BEAT_EPS {
                 fail err(ErrorKind.Music, "bar $at_bar holds $beat beats, expected $full")
@@ -164,7 +164,11 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
             beat = 0.0
             continue
         }
-        if token == "*" { p.pedal_ns.push(form.at_ns(at_bar, beat + 1.0)); continue }
+        if token.starts_with("*") {
+            let what = if token == "*" { PedalMove.Change } else if token == "*half" { PedalMove.Half } else if token == "*up" { PedalMove.Lift } else { fail bad_token(token, at_bar, "the pedal knows *, *half and *up") }
+            p.pedal.push(PedalMark { at_ns: form.at_ns(at_bar, beat + 1.0), what })
+            continue
+        }
         if dynamic_vel(token) is .Some(v) {
             if pin is .Some(open) {
                 let (first, from_ns, grows) = open
@@ -234,7 +238,7 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
         } else if ties.len() > 0 { fail bad_token(token, at_bar, "a tie cannot end in a rest") }
         beat += beats
     }
-    let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
+    let full = form.bar_beats(at_bar)
     if beat > 0.0 && (beat - full).abs() > BEAT_EPS {
         fail err(ErrorKind.Music, "bar $at_bar holds $beat beats, expected $full; fill it with rests")
     }

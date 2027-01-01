@@ -1,0 +1,130 @@
+/// Writes a Standard MIDI File, format 1: one track for the tempo and one per part.
+namespace bloodsound
+
+/// Ticks per quarter note in written files.
+pub const MIDI_TICKS: u64 = 960
+
+/// One part as it is played.
+pub struct PlayedTrack {
+    pub name: str
+    /// General MIDI program, counted from 0.
+    pub program: u8 = 0
+    pub drums: bool = false
+    /// Start, end, key and velocity of every note.
+    pub notes: Vec<(u64, u64, u8, u8)> = []
+    /// Tick and position of the sustain pedal, 0 up to 127 down.
+    pub pedal: Vec<(u64, u8)> = []
+}
+
+pub struct PlayedScore {
+    pub title: str
+    /// Tick, count and unit of every time signature.
+    pub times: Vec<(u64, u32, u32)> = []
+    /// Tick, and microseconds per quarter note from there on.
+    pub tempos: Vec<(u64, u64)> = []
+    pub tracks: Vec<PlayedTrack> = []
+}
+
+/// An event with its tick; a lower `rank` goes first at the same tick.
+priv struct MidiEvent { at: u64, rank: u64, bytes: Vec<u8> }
+
+priv fn event(at: u64, rank: u64, bytes: [u64]) -> MidiEvent {
+    let out: Vec<u8> = []
+    for b in bytes { out.push((b & 255).to_u8()) }
+    MidiEvent { at, rank, bytes: out }
+}
+
+priv fn text_event(kind: u64, text: str) -> MidiEvent {
+    let e = event(0, 0, [255u64, kind])
+    let raw = std.bytes.of_str(text)
+    push_varied(mut e.bytes, raw.len())
+    for b in raw { e.bytes.push(b) }
+    e
+}
+
+priv fn push_big(mut out: Vec<u8>, value: u64, count: u64) {
+    for i in 0..count { out.push(((value >> ((count - 1 - i) * 8)) & 255).to_u8()) }
+}
+
+/// A number in groups of seven bits.
+priv fn push_varied(mut out: Vec<u8>, value: u64) {
+    let shift: u64 = 21
+    let begun = false
+    loop {
+        let group = (value >> shift) & 127
+        if group > 0 || begun || shift == 0 { out.push((if shift > 0 { group + 128 } else { group }).to_u8()); begun = true }
+        if shift == 0 { break }
+        shift -= 7
+    }
+}
+
+priv fn push_chunk(mut out: Vec<u8>, move events: Vec<MidiEvent>) {
+    let all = move events
+    all.sort_by { (a: MidiEvent, b: MidiEvent) -> Ordering => (a.at * 8 + a.rank).cmp(b.at * 8 + b.rank) }
+    let body: Vec<u8> = []
+    let now: u64 = 0
+    for e in all {
+        push_varied(mut body, e.at - now)
+        now = e.at
+        for b in e.bytes { body.push(b) }
+    }
+    for b in [0u8, 255u8, 47u8, 0u8] { body.push(b) }
+    push_big(mut out, 0x4D54726B, 4)
+    push_big(mut out, body.len(), 4)
+    for b in body { out.push(b) }
+}
+
+pub fn PlayedScore.to_midi(s: PlayedScore) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_big(mut out, 0x4D546864, 4)
+    push_big(mut out, 6, 4)
+    push_big(mut out, 1, 2)
+    push_big(mut out, s.tracks.len() + 1, 2)
+    push_big(mut out, MIDI_TICKS, 2)
+    let head: Vec<MidiEvent> = [text_event(3, s.title)]
+    for (at, us) in s.tempos { head.push(event(at, 2, [255u64, 81, 3, us >> 16, us >> 8, us])) }
+    for (at, count, unit) in s.times {
+        let power: u64 = 0
+        while (1u64 << power) < unit.to_u64() { power += 1 }
+        head.push(event(at, 1, [255u64, 88, 4, count.to_u64(), power, 24, 8]))
+    }
+    push_chunk(mut out, move head)
+    let next: u64 = 0
+    for t in s.tracks {
+        // Channel 10 belongs to the drums; past fifteen parts the channels are shared.
+        let channel: u64 = if t.drums { 9 } else { let c = next % 15; next += 1; if c >= 9 { c + 1 } else { c } }
+        let events: Vec<MidiEvent> = [text_event(3, t.name), event(0, 1, [192 + channel, t.program.to_u64()])]
+        for (at, depth) in t.pedal { events.push(event(at, 3, [176 + channel, 64, depth.to_u64()])) }
+        let open: Vec<(u64, u8)> = []
+        for i in 0..t.notes.len() {
+            let (from, to, key, vel) = t.notes[i]
+            // A key has to come up before it can be struck again.
+            let end = std.num.max(to, from + 1)
+            for other in t.notes { if other.2 == key && other.0 > from && other.0 < end { end = other.0 } }
+            let twin = open.contains((from, key))
+            if twin { continue }
+            open.push((from, key))
+            events.push(event(from, 4, [144 + channel, key.to_u64(), std.num.clamp(vel.to_u64(), 1, 127)]))
+            events.push(event(end, 2, [128 + channel, key.to_u64(), 64]))
+        }
+        push_chunk(mut out, move events)
+    }
+    out
+}
+
+test "midi: what is written reads back the same" {
+    let s = PlayedScore {
+        title: "Loop", times: [(0u64, 7u32, 8u32), (3_360u64, 4u32, 4u32)], tempos: [(0u64, 500_000u64), (960u64, 1_000_000u64)]
+        tracks: [
+            PlayedTrack { name: "Keys", program: 3u8, notes: [(0u64, 960u64, 60u8, 100u8), (480u64, 2_000u64, 64u8, 90u8), (960u64, 1_920u64, 60u8, 80u8)], pedal: [(0u64, 127u8), (960u64, 0u8)] }
+            PlayedTrack { name: "Kit", drums: true, notes: [(0u64, 120u64, 36u8, 100u8)] }
+        ]
+    }
+    let back = read_midi(s.to_midi().view_of())?
+    assert back.title == "Loop" && back.times == [(0u64, 7u32, 8u32), (336u64, 4u32, 4u32)] && back.tempos == [(0u64, 120.0f64), (96u64, 60.0f64)]
+    assert back.tracks.len() == 2 && back.tracks[0].program == 3u8 && back.tracks[1].drums && back.tracks[0].notes.len() == 3
+    assert back.tracks[0].pedal == [(0u64, true), (96u64, false)]
+    let long: Vec<u8> = []
+    push_varied(mut long, 0x0FFFFF)
+    assert long == [0xBFu8, 0xFFu8, 0x7Fu8]
+}

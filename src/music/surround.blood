@@ -85,6 +85,12 @@ priv fn bus_angles(b: Bus) -> (f64, f64) {
     (-30.0 + 60.0 * std.num.max(pan, 0.0), 30.0 + 60.0 * std.num.min(pan, 0.0))
 }
 
+/// Degrees between the middle of a bus and each of its channels.
+fn Bus.half_width(b: Bus) -> f64 {
+    let (left, right) = bus_angles(b)
+    (right - left) * 0.5
+}
+
 /// Where the bus is heard in 5.1, in degrees clockwise from straight ahead.
 pub fn Bus.angle(b: Bus) -> f64 {
     let (left, right) = bus_angles(b)

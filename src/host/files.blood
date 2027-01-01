@@ -9,7 +9,8 @@ pub layer StudioHost = {
     std.tasks.PoolTasks,
 }
 
-priv fn write_file(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+/// Writes `bytes`, creating the folder if needed.
+pub fn write_file(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
     let dir = std.path.parent(path) ?? ""
     try {
         if dir.len() > 0 { std.sys.Fs.make_dir_all(dir)? }

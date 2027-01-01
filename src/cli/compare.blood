@@ -1,0 +1,41 @@
+/// `bloodsound compare`: two recordings or renders at the same loudness, as numbers and to listen to.
+namespace bloodsound.compare_cli
+
+@derive(cli.Command)
+priv struct CompareCli {
+    @cli.Command(positional: true, help: "First version, WAV or FLAC")
+    a: str
+    @cli.Command(positional: true, help: "Second version")
+    b: str
+    @cli.Command(short: "o", long: "out", value_name: "FILE.wav", help: "Write the two in turns; .a.wav and .b.wav beside it hold each one whole")
+    out: Option<str>
+    @cli.Command(long: "turn", value_name: "SECONDS", help: "How long each one plays before the other takes over", default: "6")
+    turn: f64
+}
+
+priv fn compare_files(opts: CompareCli) needs { std.sys.Fs, std.sys.Stdio } fails { bloodsound.Error } {
+    if !(opts.turn >= 0.5) { fail bloodsound.err(bloodsound.ErrorKind.Cli, "--turn must be at least half a second") }
+    let a = bloodsound.read_audio(opts.a)?
+    let b = bloodsound.read_audio(opts.b)?
+    let c = bloodsound.compare(a, b)
+    if opts.out is .Some(path) {
+        if !path.ends_with(".wav") { fail bloodsound.err(bloodsound.ErrorKind.Cli, "'$path' must end in .wav") }
+        let stem = path[0..path.len() - 4].clone()
+        let (ma, mb) = c.matched(a, b)
+        bloodsound.write_wav("$stem.a.wav", ma, 24)?
+        bloodsound.write_wav("$stem.b.wav", mb, 24)?
+        bloodsound.write_wav(path, bloodsound.alternate(ma, mb, opts.turn), 24)?
+    }
+    try { std.sys.Stdio.write_out("${c.to_text()}\n")? } catch {
+        std.sys.IoError { .. } => fail bloodsound.err(bloodsound.ErrorKind.Io, "cannot write to stdout")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } {
+        let opts = try { cli.parse_versioned<CompareCli>("bloodsound compare", "0.1.1", std.os.args())? } catch { u => return cli.report(u) }
+        try { compare_files(opts)?; 0u8 } catch {
+            bloodsound.Error { detail, .. } => { std.sys.Stdio.eprintln("bloodsound: $detail"); 1u8 }
+        }
+    }
+}

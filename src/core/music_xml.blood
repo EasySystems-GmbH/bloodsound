@@ -45,8 +45,114 @@ priv fn XmlTag.attr(t: XmlTag, name: str) -> Option<str> {
 
 priv fn whole(text: str) -> i64 { std.num.parse_i64(text) ?? 0 }
 
-/// The note being read.
-priv struct XmlNote { step: str, alter: i64, octave: i64, rest: bool, chord: bool, grace: bool, len: u64, stop: bool, start: bool, short: bool }
+/// The note being read. `slashed` marks a grace note played before the beat.
+priv struct XmlNote { drum: Option<u8>, step: str, alter: i64, octave: i64, rest: bool, chord: bool, cue: bool, grace: bool, slashed: bool, len: u64, stop: bool, short: bool }
+
+/// What a bar says about the order of playing.
+priv struct XmlBar {
+    /// Opens a repeat, closes one after this many passes, belongs to these endings, and ends them.
+    opens: bool = false
+    closes: u64 = 0
+    endings: Vec<u64> = []
+    ends: bool = false
+    segno: bool = false
+    coda: bool = false
+    to_coda: bool = false
+    fine: bool = false
+    /// Back to the start, or to the sign.
+    da_capo: bool = false
+    dal_segno: bool = false
+}
+
+/// The bars in the order they sound: repeats, endings, da capo, dal segno, coda and fine.
+priv fn playing_order(bars: [XmlBar]) -> Vec<u64> fails { Error } {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    let start: u64 = 0
+    let pass: u64 = 1
+    let jumped = false
+    while i < bars.len {
+        if out.len() > 4_000 { fail err(ErrorKind.Music, "the repeats of the score never end") }
+        let b = bars[i]
+        if b.opens && start != i { start = i; pass = 1 }
+        // After a jump only the last ending is played.
+        let skipped = if b.endings.is_empty() { false } else if jumped { later_ending(bars, i) } else { !b.endings.contains(pass) }
+        if skipped { i += 1; continue }
+        out.push(i)
+        if jumped && b.fine { return out }
+        if jumped && b.to_coda {
+            let to = i + 1
+            while to < bars.len && !bars[to].coda { to += 1 }
+            if to < bars.len { i = to; continue }
+        }
+        let passes = if b.endings.is_empty() { b.closes } else { b.closes * 64 }
+        if !jumped && b.closes > 0 && pass < passes { pass += 1; i = start; continue }
+        if b.closes > 0 || b.ends { start = i + 1; pass = 1 }
+        if !jumped && (b.da_capo || b.dal_segno) {
+            jumped = true
+            let to: u64 = 0
+            if b.dal_segno { for k in 0..i + 1 { if bars[k].segno { to = k } } }
+            i = to
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+/// Whether another ending follows the one at `i`.
+priv fn later_ending(bars: [XmlBar], i: u64) -> bool {
+    let k = i
+    while k < bars.len && bars[k].endings == bars[i].endings { k += 1 }
+    k < bars.len && !bars[k].endings.is_empty()
+}
+
+/// `"1,2"` or `"1 2"` to numbers.
+priv fn ending_numbers(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in text.replace(",", " ").split(" ") { if w.len() > 0 { out.push(std.num.max(whole(w), 1).to_u64()) } }
+    out
+}
+
+/// Collects the bars of one part and adds what its tags say about the order to `bars`.
+priv fn scan_part(tags: [XmlTag], from: u64, mut bars: Vec<XmlBar>) -> Vec<(u64, u64)> {
+    let spans: Vec<(u64, u64)> = []
+    let i = from
+    let open: Vec<u64> = []
+    while i < tags.len && !(tags[i].name == "part" && tags[i].closes) {
+        let t = tags[i]
+        if t.name == "measure" && !t.closes {
+            spans.push((i, i))
+            if bars.len() < spans.len() { bars.push(XmlBar {}) }
+        }
+        if spans.is_empty() { i += 1; continue }
+        let b = spans.len() - 1
+        if t.name == "measure" && t.closes { spans[b].1 = i; if open.len() > 0 { bars[b].endings = open.clone() } }
+        if t.name == "repeat" && !t.closes {
+            if (t.attr("direction") ?? "") == "forward" { bars[b].opens = true } else { bars[b].closes = std.num.max(whole(t.attr("times") ?? "2"), 2).to_u64() }
+        }
+        if t.name == "ending" && !t.closes {
+            if (t.attr("type") ?? "") == "start" { open = ending_numbers(t.attr("number") ?? "1") } else { bars[b].endings = open.clone(); bars[b].ends = true; open.clear() }
+        }
+        if t.name == "sound" && !t.closes {
+            if t.attr("segno").is_some() { bars[b].segno = true }
+            if t.attr("coda").is_some() { bars[b].coda = true }
+            if t.attr("tocoda").is_some() { bars[b].to_coda = true }
+            if t.attr("fine").is_some() { bars[b].fine = true }
+            if (t.attr("dacapo") ?? "") == "yes" { bars[b].da_capo = true }
+            if t.attr("dalsegno").is_some() { bars[b].dal_segno = true }
+        }
+        i += 1
+    }
+    spans
+}
+
+/// Reading state that a bar inherits from the one written before it.
+@derive(Copy)
+priv struct XmlState { divisions: u64, count: u64, unit: u64, shift: i64, vel: f32 }
+
+/// Length of a grace note before the beat, and the longest share of the main note one on the beat takes.
+priv const GRACE: u64 = 12
 
 pub fn read_music_xml(text: str) -> ImportedScore fails { Error } {
     let start = text.find("<") ?? text.len()
@@ -55,59 +161,17 @@ pub fn read_music_xml(text: str) -> ImportedScore fails { Error } {
     let tags = xml_tags(text)?
     let score = ImportedScore {}
     let ids: Vec<str> = []
-    let meter: Option<u32> = .None
-    let part: u64 = 0
-    // Position, in file units per quarter note.
-    let divisions: u64 = 1
-    let bar_at: u64 = 0
-    let bar_len: u64 = 0
-    let bars: u64 = 0
-    let now: u64 = 0
-    let onset: u64 = 0
-    let vel: f32 = 0.62
-    let shift: i64 = 0
-    let note: Option<XmlNote> = .None
-    let skipping = false
-    let graces: u64 = 0
-    let repeats: u64 = 0
+    // Drums have no pitch: each is an instrument of its own, which names its MIDI key.
+    let kit: Vec<(str, u8)> = []
+    let instrument = ""
     let known = false
-    for t in tags {
+    // First pass: who plays, and in which order the bars sound.
+    let bars: Vec<XmlBar> = []
+    let parts: Vec<(u64, Vec<(u64, u64)>)> = []
+    for i in 0..tags.len() {
+        let t = tags[i]
         if t.name == "score-partwise" { known = true }
-        if t.closes {
-            if t.name == "note" {
-                let .Some(x) = note.clone() else { continue }
-                note = .None
-                if x.grace { graces += 1; continue }
-                if !x.chord { onset = now; now += x.len }
-                bar_len = std.num.max(bar_len, now)
-                if x.rest || x.step.is_empty() || part >= score.tracks.len() { continue }
-                let key = (parse_pitch("${x.step}4") ?? 60u8).to_i64() + (x.octave - 4) * 12 + x.alter + shift
-                if key < 12 || key > 120 { fail err(ErrorKind.Music, "the MusicXML file holds a note outside C0 to C9") }
-                let at = bar_at + onset * IMPORT_TICKS / divisions
-                let len = std.num.max(x.len * IMPORT_TICKS / divisions, 1)
-                let midi = key.to_u8()
-                let joined = false
-                if x.stop {
-                    for k in 0..score.tracks[part].notes.len() {
-                        let i = score.tracks[part].notes.len() - 1 - k
-                        let p = score.tracks[part].notes[i].clone()
-                        if p.midi == midi && p.at + p.len == at { score.tracks[part].notes[i].len += len; joined = true; break }
-                    }
-                }
-                if !joined { score.tracks[part].notes.push(ImportedNote { at, len, midi, vel, stroke: if x.short { Stroke.Short } else { Stroke.Open } }) }
-            } else if t.name == "measure" {
-                let full = (meter ?? 4u32).to_u64() * IMPORT_TICKS
-                let real = bar_len * IMPORT_TICKS / divisions
-                // Only the first bar may be short; others keep their written length.
-                if bars == 0 && real > 0 && real < full {
-                    if score.pickup != 0 && score.pickup != real { fail err(ErrorKind.Music, "the parts disagree about the length of the pickup") }
-                    score.pickup = real
-                    bar_at += real
-                } else { bar_at += full }
-                bars += 1
-            } else if t.name == "backup" || t.name == "forward" { skipping = false }
-            continue
-        }
+        if t.closes { continue }
         if t.name == "score-part" {
             ids.push(t.attr("id") ?? "")
             score.tracks.push(ImportedTrack { name: "" })
@@ -115,65 +179,171 @@ pub fn read_music_xml(text: str) -> ImportedScore fails { Error } {
         let newest = score.tracks.len()
         if t.name == "part-name" && newest > 0 { score.tracks[newest - 1].name = plain_name(std.bytes.of_str(t.text).view_of()) }
         if t.name == "midi-program" && newest > 0 { score.tracks[newest - 1].program = std.num.clamp(whole(t.text) - 1, 0, 127).to_u8() }
+        if t.name == "midi-instrument" { instrument = t.attr("id") ?? "" }
+        if t.name == "midi-unpitched" { kit.push((instrument.clone(), std.num.clamp(whole(t.text) - 1, 0, 127).to_u8())) }
         if t.name == "midi-channel" && newest > 0 && t.text == "10" { score.tracks[newest - 1].drums = true }
         if (t.name == "work-title" || t.name == "movement-title") && t.text.len() > 0 { score.title = plain_name(std.bytes.of_str(t.text).view_of()) }
         if t.name == "part" {
             let id = t.attr("id") ?? ""
-            part = score.tracks.len()
-            for i in 0..ids.len() { if ids[i] == id { part = i } }
-            bar_at = 0
-            bars = 0
-            shift = 0
-            vel = 0.62
-        }
-        if t.name == "measure" { now = 0; onset = 0; bar_len = 0 }
-        if t.name == "divisions" { divisions = std.num.max(whole(t.text), 1).to_u64() }
-        if t.name == "chromatic" { shift = whole(t.text) }
-        if t.name == "octave-change" { shift += whole(t.text) * 12 }
-        if t.name == "beats" { onset = std.num.max(whole(t.text), 0).to_u64() }
-        if t.name == "beat-type" {
-            let beats = bar_beats(onset, std.num.max(whole(t.text), 0).to_u64())?
-            if (meter ?? beats) != beats { fail err(ErrorKind.Music, "the meter changes during the piece; one meter per piece is supported") }
-            meter = .Some(beats)
-            onset = 0
-        }
-        if t.name == "sound" {
-            if t.attr("tempo") is .Some(text) {
-                let bpm = std.num.parse_f64(text) ?? 0.0
-                if bpm > 10.0 && part == 0 { score.tempos.push((bar_at + now * IMPORT_TICKS / divisions, bpm)) }
-            }
-        }
-        if dynamic_vel(t.name) is .Some(v) { vel = v }
-        if t.name == "ppp" { vel = 0.26 }
-        if t.name == "fff" { vel = 0.94 }
-        if t.name == "repeat" || t.name == "ending" { repeats += 1 }
-        if t.name == "backup" || t.name == "forward" { skipping = true; onset = if t.name == "backup" { 0 } else { 1 } }
-        if t.name == "duration" {
-            let len = std.num.max(whole(t.text), 0).to_u64()
-            if skipping { now = if onset == 0 { now - std.num.min(len, now) } else { now + len }; bar_len = std.num.max(bar_len, now) }
-            else if note is .Some(x) { note = .Some(XmlNote { len, ..x.clone() }) }
-        }
-        if t.name == "note" { note = .Some(XmlNote { step: "", alter: 0, octave: 4, rest: false, chord: false, grace: false, len: 0, stop: false, start: false, short: false }) }
-        if note is .Some(held) {
-            let x = held.clone()
-            if t.name == "step" { x.step = t.text.clone() }
-            if t.name == "alter" { x.alter = (std.num.parse_f64(t.text) ?? 0.0).to_i64() }
-            if t.name == "octave" { x.octave = whole(t.text) }
-            if t.name == "rest" { x.rest = true }
-            if t.name == "chord" { x.chord = true }
-            if t.name == "grace" || t.name == "cue" { x.grace = true }
-            if t.name == "staccato" || t.name == "staccatissimo" || t.name == "spiccato" { x.short = true }
-            if t.name == "tie" { if (t.attr("type") ?? "") == "stop" { x.stop = true } else { x.start = true } }
-            note = .Some(x)
+            for k in 0..ids.len() { if ids[k] == id { parts.push((k, scan_part(tags.view_of(), i, mut bars))) } }
         }
     }
     if !known { fail err(ErrorKind.Music, "this is not a partwise MusicXML score") }
+    let order = playing_order(bars.view_of())?
+    let cues: u64 = 0
+    let lengths: Vec<u64> = []
+    for p in 0..parts.len() {
+        let track = parts[p].0
+        let spans = parts[p].1.clone()
+        // The state at the start of every written bar, so a jump back restores it.
+        let states: Vec<XmlState> = []
+        let s = XmlState { divisions: 1, count: 4, unit: 4, shift: 0, vel: 0.62 }
+        for (from, to) in spans { states.push(s); for k in from..to { s.read(tags[k]) } }
+        let at: u64 = 0
+        for o in 0..order.len() {
+            let b = order[o]
+            if b >= spans.len() { continue }
+            let (from, to) = spans[b]
+            let bar = score.read_bar(track, tags.view_of()[from..to], states[b], kit.view_of(), at, p == 0)?
+            cues += bar.cues
+            let full = bar.state.count * 4 * IMPORT_TICKS / std.num.max(bar.state.unit, 1)
+            let odd = bar.len > full || (bar.len > 0 && bar.len < full && ((tags[from].attr("implicit") ?? "") == "yes" || bars[b].closes > 0 || bars[b].opens || b + 1 == spans.len() && o + 1 < order.len()))
+            let len = if o == 0 && bar.len > 0 && bar.len < full { bar.len } else if odd && bar.len % 12 == 0 { bar.len } else { full }
+            if p == 0 {
+                lengths.push(len)
+                if o == 0 && len < full { score.pickup = len } else {
+                    if len == full { score.add_time(at, bar.state.count, bar.state.unit)? } else {
+                        let unit: u64 = if len % 96 == 0 { 4 } else if len % 48 == 0 { 8 } else if len % 24 == 0 { 16 } else { 32 }
+                        score.add_time(at, len * unit / 384, unit)?
+                    }
+                }
+            } else if o == 0 && len != lengths[0] && bar.len > 0 { fail err(ErrorKind.Music, "the parts disagree about the length of the pickup") }
+            at += lengths[std.num.min(o, lengths.len() - 1)]
+        }
+    }
     score.tracks.retain { (k: ImportedTrack) -> bool => k.notes.len() > 0 }
     if score.tracks.is_empty() { fail err(ErrorKind.Music, "the MusicXML file holds no notes") }
-    score.beats_per_bar = meter ?? 4u32
-    if graces > 0 { score.remarks.push("$graces grace or cue notes were left out.") }
-    if repeats > 0 { score.remarks.push("Repeats are not played out; write the repeated bars again.") }
+    score.exact = true
+    if cues > 0 { score.remarks.push("$cues cue notes were left out.") }
+    if order.len() > bars.len() { score.remarks.push("Repeats are written out: ${bars.len()} written bars became ${order.len()}.") }
     score
+}
+
+/// Follows the tags that change the state of reading.
+priv fn XmlState.read(mut s: XmlState, t: XmlTag) {
+    if t.closes { return }
+    if t.name == "divisions" { s.divisions = std.num.max(whole(t.text), 1).to_u64() }
+    if t.name == "beats" {
+        // 3+2 is written out as a sum.
+        s.count = 0
+        for w in t.text.split("+") { s.count += std.num.max(whole(w.trim()), 0).to_u64() }
+    }
+    if t.name == "beat-type" { s.unit = std.num.max(whole(t.text), 0).to_u64() }
+    if t.name == "chromatic" { s.shift = whole(t.text) }
+    if t.name == "octave-change" { s.shift += whole(t.text) * 12 }
+    if dynamic_vel(t.name) is .Some(v) { s.vel = v }
+    if t.name == "ppp" || t.name == "pppp" { s.vel = 0.26 }
+    if t.name == "fff" || t.name == "ffff" { s.vel = 0.94 }
+}
+
+priv struct XmlBarRead { len: u64, cues: u64, state: XmlState }
+
+/// Adds one bar that sounds at tick `bar_at` to a track. `leads` is set for the part that gives the tempo.
+priv fn ImportedScore.read_bar(mut score: ImportedScore, track: u64, tags: [XmlTag], state: XmlState, kit: [(str, u8)], bar_at: u64, leads: bool) -> XmlBarRead fails { Error } {
+    let s = state
+    let now: u64 = 0
+    let onset: u64 = 0
+    let reach: u64 = 0
+    let cues: u64 = 0
+    let move_to: Option<bool> = .None
+    let note: Option<XmlNote> = .None
+    // Grace notes waiting for their main note: key, chord with the one before, before the beat.
+    let graces: Vec<(u8, bool, bool)> = []
+    // Ticks the main chord starts late because a grace note took its place.
+    let late: u64 = 0
+    for t in tags {
+        s.read(t)
+        let tick = bar_at + now * IMPORT_TICKS / s.divisions
+        if t.closes {
+            if t.name == "backup" || t.name == "forward" { move_to = .None }
+            if t.name != "note" { continue }
+            let .Some(x) = note.clone() else { continue }
+            note = .None
+            if x.cue { cues += 1; if !x.chord { now += x.len }; continue }
+            let key = (parse_pitch("${x.step}4") ?? 60u8).to_i64() + (x.octave - 4) * 12 + x.alter + s.shift
+            if x.drum is .Some(k) { key = k.to_i64(); x.step = "C" }
+            if !x.rest && !x.step.is_empty() && (key < 12 || key > 120) { fail err(ErrorKind.Music, "the MusicXML file holds a note outside C0 to C9") }
+            if x.grace { if !x.step.is_empty() { graces.push((key.to_u8(), x.chord, x.slashed)) }; continue }
+            if !x.chord { onset = now; now += x.len; late = 0 }
+            reach = std.num.max(reach, now)
+            if x.rest || x.step.is_empty() { continue }
+            let at = bar_at + onset * IMPORT_TICKS / s.divisions
+            let len = std.num.max(x.len * IMPORT_TICKS / s.divisions, 1)
+            if graces.len() > 0 { late = score.place_graces(track, graces.view_of(), at, len, s.vel); graces.clear() }
+            let midi = key.to_u8()
+            let joined = false
+            if x.stop {
+                for k in 0..score.tracks[track].notes.len() {
+                    let i = score.tracks[track].notes.len() - 1 - k
+                    let p = score.tracks[track].notes[i].clone()
+                    if p.midi == midi && p.at + p.len == at { score.tracks[track].notes[i].len += len; joined = true; break }
+                }
+            }
+            let wait = std.num.min(late, len - 1)
+            if !joined { score.tracks[track].notes.push(ImportedNote { at: at + wait, len: len - wait, midi, vel: s.vel, stroke: if x.short { Stroke.Short } else { Stroke.Open } }) }
+            continue
+        }
+        if t.name == "sound" && leads {
+            let bpm = std.num.parse_f64(t.attr("tempo") ?? "") ?? 0.0
+            if bpm > 10.0 { score.tempos.push((tick, bpm)) }
+        }
+        if t.name == "pedal" {
+            let what = t.attr("type") ?? ""
+            if what == "start" || what == "resume" { score.tracks[track].pedal.push((tick, true)) }
+            if what == "stop" || what == "discontinue" { score.tracks[track].pedal.push((tick, false)) }
+            if what == "change" { score.tracks[track].pedal.push((tick, false)); score.tracks[track].pedal.push((tick, true)) }
+        }
+        if t.name == "backup" || t.name == "forward" { move_to = .Some(t.name == "forward") }
+        if t.name == "duration" {
+            let len = std.num.max(whole(t.text), 0).to_u64()
+            if move_to is .Some(forward) { now = if forward { now + len } else { now - std.num.min(len, now) }; reach = std.num.max(reach, now) }
+            else if note is .Some(x) { note = .Some(XmlNote { len, ..x.clone() }) }
+        }
+        if t.name == "note" { note = .Some(XmlNote { drum: .None, step: "", alter: 0, octave: 4, rest: false, chord: false, cue: false, grace: false, slashed: false, len: 0, stop: false, short: false }) }
+        if note is .Some(held) {
+            let x = held.clone()
+            if t.name == "step" { x.step = t.text.clone() }
+            if t.name == "alter" { x.alter = std.f64.floor((std.num.parse_f64(t.text) ?? 0.0) + 0.5).to_i64() }
+            if t.name == "instrument" { for (id, k) in kit { if (t.attr("id") ?? "") == id { x.drum = .Some(k) } } }
+            if t.name == "octave" { x.octave = whole(t.text) }
+            if t.name == "rest" { x.rest = true }
+            if t.name == "chord" { x.chord = true }
+            if t.name == "cue" { x.cue = true }
+            if t.name == "grace" { x.grace = true; x.slashed = (t.attr("slash") ?? "") == "yes" }
+            if t.name == "staccato" || t.name == "staccatissimo" || t.name == "spiccato" { x.short = true }
+            if t.name == "tie" && (t.attr("type") ?? "") == "stop" { x.stop = true }
+            note = .Some(x)
+        }
+    }
+    XmlBarRead { len: reach * IMPORT_TICKS / s.divisions, cues, state: s }
+}
+
+/// Plays grace notes: slashed ones, and groups, in the last moment before the main note; a single long
+/// one takes half of it. Returns how much later the main note starts.
+priv fn ImportedScore.place_graces(mut score: ImportedScore, track: u64, graces: [(u8, bool, bool)], at: u64, len: u64, vel: f32) -> u64 {
+    let steps: u64 = 0
+    for (_, chord, _) in graces { if !chord { steps += 1 } }
+    steps = std.num.max(steps, 1)
+    let leans = steps == 1 && !graces[0].2 && len >= 48 && len % 48 == 0
+    let each = if leans { len / 2 } else { GRACE }
+    // At the very start there is no time before the beat to take.
+    let first = if leans || at < steps * each { at } else { at - steps * each }
+    let step: u64 = 0
+    for i in 0..graces.len {
+        if i > 0 && !graces[i].1 { step += 1 }
+        score.tracks[track].notes.push(ImportedNote { at: first + step * each, len: each, midi: graces[i].0, vel })
+    }
+    if first == at { std.num.min(steps * each, len / 2) } else { 0 }
 }
 
 test "musicxml: pickup, chord, tie, second voice and transposition" {
@@ -186,7 +356,7 @@ test "musicxml: pickup, chord, tie, second voice and transposition" {
 <backup><duration>6</duration></backup><note><rest/><duration>4</duration></note><note><pitch><step>D</step><octave>3</octave></pitch><duration>2</duration><notations><articulations><staccato/></articulations></notations></note></measure>
 <measure number="2"><note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>6</duration><tie type="stop"/></note></measure></part></score-partwise>"#
     let s = read_music_xml(xml)?
-    assert s.title == "Test x" && s.beats_per_bar == 3u32 && s.pickup == 96 && s.tempos == [(0u64, 90.0f64)]
+    assert s.title == "Test x" && s.times == [(96u64, 3u32, 4u32)] && s.pickup == 96 && s.tempos == [(0u64, 90.0f64)]
     let n = s.tracks[0].notes.clone()
     assert s.tracks[0].program == 71u8 && n.len() == 4
     assert n[0].midi == 60u8 && n[1].midi == 64u8 && n[1].at == 96 && n[1].len == 576 && n[1].vel > 0.7
@@ -194,4 +364,33 @@ test "musicxml: pickup, chord, tie, second voice and transposition" {
     assert n[3].midi == 48u8 && n[3].at == 288 && n[3].stroke == Stroke.Short
     assert (try read_music_xml("<html></html>")) is .Err(_)
     assert (try read_music_xml("text <score-partwise>")) is .Err(_)
+}
+
+/// A note of a test score.
+priv fn test_note(step: str, len: u64, more: str) -> str {
+    "<note>$more<pitch><step>$step</step><octave>4</octave></pitch><duration>$len</duration></note>"
+}
+
+test "musicxml: repeats, endings, graces, pedal and a change to 7/8" {
+    let xml = "<score-partwise><part-list><score-part id='A'><part-name>P</part-name></score-part></part-list><part id='A'><measure number='1'><attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes><direction><pedal type='start'/></direction>${test_note("C", 4, "")}</measure>"
+    xml.push("<measure number='2'><barline><ending number='1' type='start'/></barline><note><grace slash='yes'/><pitch><step>G</step><octave>4</octave></pitch></note>${test_note("D", 4, "")}<barline><ending number='1' type='stop'/><repeat direction='backward'/></barline></measure>")
+    xml.push("<measure number='3'><barline><ending number='2' type='start'/></barline>${test_note("E", 4, "")}<direction><pedal type='stop'/></direction><barline><ending number='2' type='stop'/></barline></measure>")
+    xml.push("<measure number='4'><attributes><time><beats>3+4</beats><beat-type>8</beat-type></time></attributes>${test_note("F", 7, "")}</measure></part></score-partwise>")
+    let s = read_music_xml(xml)?
+    let keys: Vec<u8> = []
+    for k in s.tracks[0].notes { keys.push(k.midi) }
+    assert keys == [60u8, 67u8, 62u8, 60u8, 64u8, 65u8]
+    assert s.tracks[0].notes[1].at == 180 && s.tracks[0].notes[1].len == 12 && s.tracks[0].notes[2].at == 192
+    assert s.times == [(0u64, 2u32, 4u32), (768u64, 7u32, 8u32)]
+    let lines = s.bar_lines(1_104)?
+    assert lines == [0u64, 192u64, 384u64, 576u64, 768u64, 1_104u64]
+    assert s.tracks[0].write(lines.view_of())? == ["mf C4:q.+s. G4:t | D4:h | C4:h | E4:h |\nF4:h.+e |"]
+    assert s.tracks[0].write_pedal(lines.view_of())?.starts_with("* r:h |")
+}
+
+test "musicxml: da capo al fine and dal segno al coda" {
+    let bars: Vec<XmlBar> = [XmlBar {}, XmlBar { fine: true }, XmlBar { da_capo: true }]
+    assert playing_order(bars.view_of())? == [0u64, 1u64, 2u64, 0u64, 1u64]
+    let signs: Vec<XmlBar> = [XmlBar {}, XmlBar { segno: true, closes: 2 }, XmlBar { to_coda: true }, XmlBar { dal_segno: true }, XmlBar { coda: true }]
+    assert playing_order(signs.view_of())? == [0u64, 1u64, 0u64, 1u64, 2u64, 3u64, 1u64, 2u64, 4u64]
 }

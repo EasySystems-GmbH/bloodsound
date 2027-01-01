@@ -12,13 +12,14 @@ A piece is one source file. You write the notes, the timing and the instruments;
 
 ```sh
 ./scripts/bloodsound setup
-./scripts/bloodsound samples all      # recorded piano, drums, orchestra, guitars and voice, about 2.1 GB
+./scripts/bloodsound samples starter  # a recorded grand piano, 190 MB
 ./scripts/bloodsound play star_spangled_banner
+./scripts/bloodsound samples all      # full piano, drums, orchestra, guitars and voice, about 2.1 GB
 ./scripts/bloodsound render happy_birthday birthday.mp3
 ./scripts/bloodsound video round_the_room round.mp4 --artist "Your name"
 ```
 
-Without the recordings, add `--set sound=modelled` to hear the built-in models. Setup needs about 15 seconds on macOS (Apple silicon) or Linux. See [docs/setup.md](docs/setup.md).
+Without the recordings, add `--set sound=modelled` to hear the built-in models. Setup needs about 15 seconds on macOS (Apple silicon), Linux or Windows (in Git Bash). See [docs/setup.md](docs/setup.md).
 
 ## What a piece looks like
 
@@ -38,6 +39,8 @@ Drums are patterns: `kit.drum(form, chorus, bloodsound.Drum.Ride, "x..x.xx..x.x"
 
 Already have the notes? `./scripts/bloodsound import song.mid my_song` turns a MIDI, MusicXML or `.mxl` file into such a source file, ready to edit.
 
+The way back works too: `score my_song song.musicxml` writes the notes for MuseScore, Dorico or Sibelius, and `song.mid` for a sequencer.
+
 Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix.play` with a computed instrument: `Piano`, `PluckedString`, `Mallet`, `Choir`, `Synth` or your own. [music_box.blood](src/examples/studies/music_box.blood) defines one in about 25 lines.
 
 ## Pieces
@@ -56,22 +59,28 @@ Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix
 | [when_the_saints](src/examples/flagship/when_the_saints.blood) | Recorded swing trio: grand piano, walking bass and a drum kit with fills |
 | [music_box](src/examples/studies/music_box.blood) | An instrument built inside the piece |
 | [night_loop](src/examples/studies/night_loop.blood) | Drums, bass, pad and pluck in a seamless loop |
+| [vowels](src/examples/studies/vowels.blood) | Women's and men's choir on five vowels, in 7/8 |
 | [coin](src/examples/sfx/coin.blood) | A one-shot sound effect |
 
 ## The loop
 
-An agent cannot listen, so the studio gives it four things to read:
+An agent cannot listen, so the studio gives it five things to read:
 
 - `verify` measures loudness, peaks, clicks, silence, balance and the ending, names a fix for each problem and finishes with `CLEAN` or `NOT CLEAN`.
 - `notes` prints every written note with its bar, beat, pitch and velocity.
 - `picture` draws the waveform, spectrogram, piano roll and bus activity.
 - `params` and `--set` change tempo, tone or harmony without editing the source.
+- `compare` renders two versions, brings them to the same loudness, names the differences and writes both in turns, so a person can judge them fairly.
 
 These find technical faults and wrong notes. Whether a piece is good still needs a person's ears.
 
 ## Video and covers
 
-`video` films a piece in 1080p with 5.1 sound: every written note is a light at the place in the room where it sounds, and the five speakers glow with their real level. `--stereo` writes stereo AAC for phones and the web. `cover` draws a square picture of the fullest moment with the title, `--wide` a 16:9 one. Both are computed from the notes and the sound; there is no stock material and no font file.
+`video` films a piece in 1080p with 5.1 sound: every written note is a light at the place in the room where it sounds, and the five speakers glow with their real level. `--stereo` writes stereo AAC for phones and the web, `--headphones` the mix described below. `cover` draws a square picture of the fullest moment with the title, `--wide` a 16:9 one. Both are computed from the notes and the sound; there is no stock material and no font file.
+
+## Headphones
+
+On headphones each ear hears only its own channel, so music sits inside the head. `render <piece> out.mp3 --headphones` computes what both ears would hear in the room instead: the far ear gets every instrument a little later and darker, and the walls answer. Use it for headphones only; speakers want the normal stereo or the 5.1 mix.
 
 ## Where to go next
 
