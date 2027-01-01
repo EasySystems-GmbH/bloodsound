@@ -15,6 +15,7 @@ TOP_DIRS=(audio image)
 MEMBERS=(pkg/audio pkg/audio/sfx pkg/image)
 
 ARCHIVE=tar.gz
+STD_STORE=bin/std-store
 case "$(uname -sm)" in
   "Darwin arm64")
     HOST=macos-arm64
@@ -29,6 +30,7 @@ case "$(uname -sm)" in
     # Git Bash on Windows.
     HOST=windows-x86_64
     ARCHIVE=zip
+    STD_STORE=share/blood/std-store
     EXPECTED_SHA256="cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec" ;;
   *)
     echo "install-toolchain.sh: no toolchain for $(uname -sm); see docs/setup.md" >&2
@@ -43,7 +45,7 @@ has_packages() {
 }
 
 ready() {
-  [[ -x "$DEST/bin/blood" && -s "$DEST/bin/std-store/sysroot.k2" ]] &&
+  [[ -x "$DEST/bin/blood" && -s "$DEST/$STD_STORE/sysroot.k2" ]] &&
     [[ -f "$DEST/.sha256" && "$(< "$DEST/.sha256")" == "$EXPECTED_SHA256" ]] && has_packages "$DEST"
 }
 
@@ -74,7 +76,7 @@ if ! ready; then
     "https://github.com/$REPO/releases/download/v${VER}/$name"
   verify_sha "$EXPECTED_SHA256" "$STAGE/$name"
   mkdir -p "$STAGE/toolchain/bin" "$STAGE/src"
-  if [[ "$ARCHIVE" == zip ]]; then unzip -q "$STAGE/$name" -d "$STAGE/toolchain/bin"; else
+  if [[ "$ARCHIVE" == zip ]]; then unzip -q "$STAGE/$name" -d "$STAGE/toolchain"; else
     tar -xzf "$STAGE/$name" -C "$STAGE/toolchain/bin"
     chmod +x "$STAGE/toolchain/bin/blood"
   fi
