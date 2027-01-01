@@ -15,6 +15,44 @@ pub struct Place {
     pub mains: f32 = 1.0
 }
 
+/// A point on a bus's way around the listener.
+@derive(Copy)
+pub struct Waypoint {
+    pub at_ns: u64
+    /// Degrees as in `Place`. Keep counting past 360 for further turns: `0` to `720` circles twice.
+    pub angle: f64
+    /// `1` is the ring of speakers. Twice as far is half as loud, with the same share of hall.
+    pub distance: f64 = 1.0
+}
+
+/// How often a moving bus updates its gains, in frames: too often to hear steps.
+pub const PATH_HOP: u64 = 16
+
+/// Angle and distance at an instant; still before the first point and after the last.
+pub fn path_at(path: [Waypoint], ns: u64) -> (f64, f64) {
+    if path.len == 0 { return (0.0, 1.0) }
+    if ns <= path[0].at_ns { return (path[0].angle, path[0].distance) }
+    for i in 1..path.len {
+        if ns < path[i].at_ns {
+            let t = (ns - path[i - 1].at_ns).to_f64() / (path[i].at_ns - path[i - 1].at_ns).to_f64()
+            return (path[i - 1].angle + (path[i].angle - path[i - 1].angle) * t, path[i - 1].distance + (path[i].distance - path[i - 1].distance) * t)
+        }
+    }
+    (path[path.len - 1].angle, path[path.len - 1].distance)
+}
+
+/// Loudness at a distance. Closer than a quarter of the ring gets no louder.
+priv fn near_gain(distance: f64) -> f32 { (1.0 / std.num.max(distance, 0.25)).to_f32() }
+
+/// Stereo gains of a moving bus: its left-right position, a little softer behind the listener.
+pub fn Bus.path_gains(b: Bus, frame: u64) -> (f32, f32) {
+    let (angle, distance) = path_at(b.path.view_of(), audio.frame_to_ns(frame, audio.SR))
+    let a = angle * std.f64.PI / 180.0
+    let side = (std.f64.sin(a) * 0.9 + 1.0) * std.f64.PI * 0.25
+    let level = near_gain(distance) * (if std.f64.cos(a) < 0.0 { (1.0 + 0.25 * std.f64.cos(a)).to_f32() } else { 1.0 })
+    ((std.f64.cos(side) * 1.41421356).to_f32() * level, (std.f64.sin(side) * 1.41421356).to_f32() * level)
+}
+
 /// Interleaved left, right, centre, bass (LFE), rear left, rear right at 48 kHz.
 pub struct Surround { pub samples: Vec<f32> }
 
@@ -53,6 +91,13 @@ pub fn Bus.angle(b: Bus) -> f64 {
     (left + right) * 0.5
 }
 
+/// `Bus.angle` at one instant, for a bus that moves.
+pub fn Bus.angle_at(b: Bus, ns: u64) -> f64 {
+    if b.path.is_empty() { return b.angle() }
+    let (angle, _) = path_at(b.path.view_of(), ns)
+    angle
+}
+
 /// Sums the buses into 5.1, folding a loop tail onto the head. Unmastered.
 pub fn Mix.sum_surround(m: Mix) -> Surround {
     let frames = audio.ns_to_frame(m.dur_ns, audio.SR)
@@ -65,12 +110,20 @@ pub fn Mix.sum_surround(m: Mix) -> Surround {
         let (left, right) = bus_angles(b)
         let gl = speaker_gains(left)
         let gr = speaker_gains(right)
+        let near: f32 = 1.0
         let (lfe, mains) = if b.place is .Some(p) { (p.lfe, p.mains) } else { (0.0f32, 1.0f32) }
         for i in 0..std.num.min(b.audio.frames(), long) {
             let l = b.audio.samples[i * 2]
             let r = b.audio.samples[i * 2 + 1]
             let d = (i % frames) * SURROUND_CHANNELS
-            for c in 0..SURROUND_CHANNELS { out[d + c] += (l * gl[c] + r * gr[c]) * mains }
+            if b.path.len() > 0 && i % PATH_HOP == 0 {
+                let (angle, distance) = path_at(b.path.view_of(), audio.frame_to_ns(i, audio.SR))
+                let spread = if b.place is .Some(p) { p.spread } else { 12.0 }
+                gl = speaker_gains(angle - spread)
+                gr = speaker_gains(angle + spread)
+                near = near_gain(distance)
+            }
+            for c in 0..SURROUND_CHANNELS { out[d + c] += near * (l * gl[c] + r * gr[c]) * mains }
             room.samples[i * 2] += l * b.ambience
             room.samples[i * 2 + 1] += r * b.ambience
             bass[i] += (l + r) * 0.5 * lfe
@@ -208,4 +261,20 @@ test "surround: a placed bus sounds only from its speaker, at the target loudnes
     let s = Piece { title: "t", form: Form.meter(120.0, 4u32), mix, target: Target { lufs: -20.0 } }.bounce_surround()
     assert (s.lufs() + 20.0).abs() < 0.3
     assert s.level_db(5) > -30.0 && s.level_db(0) < -100.0 && s.level_db(4) < -100.0
+}
+
+test "surround: a travelling bus passes every speaker and fades with distance" {
+    let mix = Mix.new(4_000_000_000)
+    mix.insert("fly", audio.Buffer { sample_rate: audio.SR, samples: Vec.filled(384_000, 0.1) }, BusOptions { place: .Some(Place { angle: 0.0, spread: 0.0 }) })
+    mix.travel("fly", [Waypoint { at_ns: 0, angle: 0.0 }, Waypoint { at_ns: 2_000_000_000, angle: 360.0 }, Waypoint { at_ns: 4_000_000_000, angle: 360.0, distance: 4.0 }])?
+    let out = mix.sum_surround()
+    // 110 degrees after 110/360 of two seconds: the right rear speaker, and nowhere else.
+    let at = 29_336 * SURROUND_CHANNELS
+    assert out.samples[at + 5] > 0.19 && out.samples[at].abs() < 0.01 && out.samples[at + 4].abs() < 0.01
+    let (front, _) = mix.buses[0].path_gains(0)
+    let (far, _) = mix.buses[0].path_gains(191_000)
+    assert (front - 1.0).abs() < 0.001 && (far / front - 0.25).abs() < 0.01
+    assert mix.buses[0].angle_at(1_000_000_000) == 180.0
+    assert (try mix.travel("fly", [Waypoint { at_ns: 5, angle: 0.0 }, Waypoint { at_ns: 5, angle: 9.0 }])) is .Err(_)
+    assert (try mix.travel("bee", [])) is .Err(_)
 }

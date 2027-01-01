@@ -7,6 +7,8 @@ pub struct SampleLayer {
     /// Highest MIDI velocity this layer answers.
     pub vel_hi: u8
     pub takes: Vec<str>
+    /// Semitones each take sounds above the zone's `root`, when the takes differ.
+    pub shifts: Vec<f64> = []
 }
 
 pub struct SampleZone {
@@ -19,6 +21,28 @@ pub struct SampleZone {
     pub gain_db: f32 = 0.0
     /// How far the recording sits above `root`, in semitones.
     pub tuned: f64 = 0.0
+}
+
+/// How recordings of a kind are played back.
+@derive(Copy, Eq, Show)
+pub enum Playback {
+    /// At the recorded level.
+    AsRecorded
+    /// Evened out, started inside the tone and looped for long notes.
+    Held
+    /// Evened out, struck once and left to ring.
+    Struck
+}
+
+/// Extra recordings for short or plucked notes.
+pub struct StrokeSet {
+    pub stroke: Stroke
+    pub pack: str
+    pub zones: Vec<SampleZone>
+    /// Seconds the stroke rings at least, and its fade after that.
+    pub ring_s: f32 = 0.3
+    pub release_s: f32 = 0.35
+    pub gain_db: f32 = 0.0
 }
 
 pub struct SampleMap {
@@ -34,6 +58,10 @@ pub struct SampleMap {
     pub sustained: bool = false
     /// Fade-in of a sustained note.
     pub attack_s: f32 = 0.03
+    /// Plucked instruments: even out the recordings and let velocity set the level.
+    pub evened: bool = false
+    /// Recordings for other ways to start a note. Without a matching set the note is just shorter.
+    pub strokes: Vec<StrokeSet> = []
     /// Keys that silence each other, such as the strokes of a hi-hat.
     pub choke: Vec<u8> = []
 }
@@ -129,9 +157,17 @@ pub fn jazz_kit_map() -> SampleMap {
 
 /// What one note needs: a file, how fast to play it and how long it sounds.
 pub struct SampleUse {
+    pub pack: str
     pub file: str
+    pub play: Playback
     pub step: f64
     pub gain: f32
+    /// Level change in dB by the release.
+    pub swell_db: f32 = 0.0
+    /// The next note is slurred to this one.
+    pub joins: bool = false
+    /// Semitones from this pitch back to the one a slurred note comes from.
+    pub glide: Option<f64> = .None
     /// Output frames from the strike to the release, and to silence.
     pub held: u64
     pub sounding: u64
@@ -149,7 +185,9 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
         let key = std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()
         let vel = std.num.clamp(n.vel * 127.0 + 0.5, 1.0, 127.0).to_u8()
         let found: Option<SampleUse> = .None
-        for z in m.zones {
+        let wanted = m.stroke_set(n)
+        let zones = if wanted is .Some(s) { m.strokes[s].zones.view_of() } else { m.zones.view_of() }
+        for z in zones {
             if key < z.key_lo || key > z.key_hi { continue }
             for l in z.layers {
                 if vel > l.vel_hi || l.takes.is_empty() { continue }
@@ -158,11 +196,27 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
                 let held = if m.one_shot { choke_after(m, notes, n, key) } else {
                     audio.ns_to_frame(pedalled_off(n.at_ns + n.dur_ns, pedal_ns, n.at_ns + 30_000_000_000) - n.at_ns, audio.SR)
                 }
-                let fade = if m.one_shot { 480u64 } else { (m.release_s.to_f64() * audio.SR_F64).to_u64() }
+                let play = if wanted.is_some() || m.evened { Playback.Struck } else if m.sustained { Playback.Held } else { Playback.AsRecorded }
+                let release_s = m.release_s
+                let level = if play is .AsRecorded { 0.0f32 } else { velocity_db(n.vel) }
+                if wanted is .Some(s) {
+                    held = std.num.max(held, (m.strokes[s].ring_s.to_f64() * audio.SR_F64).to_u64())
+                    release_s = m.strokes[s].release_s
+                    level += m.strokes[s].gain_db
+                }
+                // A slur hands over to the next note: a short crossfade, a little late.
+                if play is .Held && n.into_next { held += SLUR_LATE; release_s = SLUR_S }
+                let fade = if m.one_shot { 480u64 } else { (release_s.to_f64() * audio.SR_F64).to_u64() }
+                let take = turn % l.takes.len()
+                let shift = if take < l.shifts.len() { l.shifts[take] } else { 0.0 }
                 found = Option.Some(SampleUse {
-                    file: l.takes[turn % l.takes.len()].clone()
-                    step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64() - z.tuned) / 12.0) }
-                    gain: audio.db_to_lin(z.gain_db + (if m.sustained { velocity_db(n.vel) } else { 0.0 })), held, sounding: held + fade, turn
+                    pack: if wanted is .Some(s) { m.strokes[s].pack.clone() } else { m.pack.clone() }
+                    file: l.takes[take].clone(), play
+                    step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64() - z.tuned - shift) / 12.0) }
+                    gain: audio.db_to_lin(z.gain_db + level), held, sounding: held + fade, turn
+                    joins: play is .Held && n.into_next
+                    swell_db: if play is .Held { velocity_db(n.vel + n.swell) - velocity_db(n.vel) } else { 0.0 }
+                    glide: if play is .Held { if n.from_midi is .Some(from) { Option.Some((from - n.midi).to_f64()) } else { Option.None } } else { Option.None }
                 })
                 break
             }
@@ -171,6 +225,21 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
         out.push(move found)
     }
     out
+}
+
+priv const SLUR_S: f32 = 0.09
+priv const SLUR_LATE: u64 = 720
+
+/// Open notes shorter than this are too quick for a held recording to speak.
+priv const QUICK_NS: u64 = 170_000_000
+
+/// Which of the map's stroke sets plays `n`, if any.
+priv fn SampleMap.stroke_set(m: SampleMap, n: Note) -> Option<u64> {
+    let joined = n.into_next || n.from_midi.is_some()
+    let stroke = if n.stroke == Stroke.Open && !joined && n.dur_ns < QUICK_NS { Stroke.Short } else { n.stroke }
+    if stroke == Stroke.Open { return .None }
+    for i in 0..m.strokes.len() { if m.strokes[i].stroke == stroke { return .Some(i) } }
+    .None
 }
 
 /// Level of a sustained tone: 22 dB between the softest and the loudest, mf at the reference level.
@@ -211,11 +280,20 @@ priv fn span_rms(b: audio.Buffer, from: u64, count: u64) -> f32 {
     std.f64.sqrt(sum / std.num.max(count * 2, 1).to_f64()).to_f32()
 }
 
-/// Prepares one recording for a map: finds its onset and, for sustained tones, its level.
-pub fn Clip.prepare(file: str, move buf: audio.Buffer, sustained: bool) -> Clip {
+/// Prepares one recording: finds its onset and, unless it plays as recorded, its level.
+pub fn Clip.prepare(file: str, move buf: audio.Buffer, play: Playback) -> Clip {
     let onset = sound_onset(buf)
-    if !sustained { return Clip { file: file.clone(), audio: move buf, onset } }
+    if play is .AsRecorded { return Clip { file: file.clone(), audio: move buf, onset } }
     let second = buf.sample_rate.to_u64()
+    if play is .Struck {
+        // The first quarter of a second carries the stroke.
+        let level = std.num.max(span_rms(buf, onset, second / 4), 1.0e-5)
+        // Bows and tongues take a moment to speak; skip it, so the stroke lands on the beat.
+        let hop = second / 400
+        let at = onset
+        while at < onset + second / 8 && span_rms(buf, at, hop * 2) < level * 0.35 { at += hop }
+        return Clip { file: file.clone(), audio: move buf, onset: at, level }
+    }
     let level = std.num.max(span_rms(buf, onset + second / 5, std.num.min(second * 2, buf.frames() / 2)), 1.0e-5)
     // Soft bows take seconds to swell, so start where the tone has reached half its level.
     let hop = second / 100
@@ -232,33 +310,51 @@ pub fn sound_param(mut p: PieceParams) -> str fails { Error } {
 impl Instrument for Sampler {
     fn play(i: Sampler, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
         let _ = seed
-        let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
-        let uses = i.map.uses(notes, i.pedal_ns.view_of())
-        for k in 0..notes.len {
-            if uses[k] is .Some(u) {
-                for c in i.clips { if c.file == u.file { 
-                    let start = audio.ns_to_frame(notes[k].at_ns, audio.SR)
-                    if i.map.sustained { sing(mut out, c, u, start, i.map.attack_s) } else { lay(mut out, c, u, start) }
-                    break
-                } }
-            }
-        }
-        out
+        i.play_share(notes, dur_ns, 0, 1)
     }
+}
+
+/// Shares a busy part is split into, so several cores can play it: one per four minutes of sound. It
+/// depends on the music alone, never on the machine.
+pub fn Sampler.shares(i: Sampler, notes: [Note]) -> u64 {
+    let frames: u64 = 0
+    for found in i.map.uses(notes, i.pedal_ns.view_of()) {
+        if found is .Some(u) { if !i.map.one_shot { frames += u.sounding } }
+    }
+    std.num.min(1 + frames / (audio.SR.to_u64() * 240), 8)
+}
+
+/// Every `shares`-th note, counted from `share`. All shares added up are the whole part.
+pub fn Sampler.play_share(i: Sampler, notes: [Note], dur_ns: u64, share: u64, shares: u64) -> audio.Buffer {
+    let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
+    let uses = i.map.uses(notes, i.pedal_ns.view_of())
+    for k in 0..notes.len {
+        if k % shares != share { continue }
+        if uses[k] is .Some(u) {
+            for c in i.clips { if c.file == u.file { 
+                let start = audio.ns_to_frame(notes[k].at_ns, audio.SR)
+                if u.play is .Held { sing(mut out, c, u, start, i.map.attack_s) } else { lay(mut out, c, u, start) }
+                break
+            } }
+        }
+    }
+    out
 }
 
 priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
     let frames = c.audio.frames()
     let fade = (u.sounding - u.held).to_f64()
     let step = u.step * c.audio.sample_rate.to_f64() / audio.SR_F64
+    let ramp: f32 = if u.play is .Struck { 96.0 } else { 32.0 }
+    let filter = Resampler.new(step)
     let direct = (step - 1.0).abs() < 1.0e-9
     for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
         let at = c.onset.to_f64() + t.to_f64() * step
         let here = at.to_u64()
         if here + 1 >= frames { break }
         let (l, r) = if direct { (c.audio.samples[here * 2], c.audio.samples[here * 2 + 1]) }
-            else { audio.sinc_stereo_bandlimited(c.audio.samples.view_of(), frames, at, step) }
-        let gain = u.gain * std.num.min(t.to_f32() / 32.0, 1.0)
+            else { filter.read(c.audio.samples.view_of(), at) }
+        let gain = u.gain / c.level * std.num.min(t.to_f32() / ramp, 1.0)
         if t > u.held {
             // The damper: 60 dB over the fade, and exactly silent at its end.
             let x = (t - u.held).to_f64() / fade
@@ -269,12 +365,14 @@ priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
     }
 }
 
-/// A sustained note: raised-cosine start and end, and a crossfaded loop inside the steady tone.
+/// A sustained note: raised-cosine start and end, and a crossfaded loop inside the steady tone. A
+/// slurred note skips the attack: it fades in inside the tone, sliding the last bit to its pitch.
 priv fn sing(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64, attack_s: f32) {
     let frames = c.audio.frames()
     let rate = c.audio.sample_rate.to_f64()
     let step = u.step * rate / audio.SR_F64
     let src = c.audio.samples.view_of()
+    let filter = Resampler.new(step)
     let room = frames.to_f64() - c.onset.to_f64()
     let loop_end = c.onset.to_f64() + room * 0.72
     let blend = std.num.min(rate * 0.35, room * 0.15)
@@ -282,25 +380,43 @@ priv fn sing(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64, attack_s:
     if period < 64.0 { return }
     // Repeated notes enter at different points, so they never sound copied.
     let first = c.onset.to_f64() + (u.turn % 3).to_f64() * std.num.min(rate * 0.11, room * 0.02)
-    let attack = std.num.max(attack_s * audio.SR_F32, 1.0)
+    let slurred = u.glide.is_some()
+    if slurred { first += std.num.min(rate * 0.25, room * 0.08) }
+    let attack = std.num.max((if slurred { SLUR_S } else { attack_s }) * audio.SR_F32, 1.0)
+    let bend = std.num.clamp(u.glide ?? 0.0, -1.0, 1.0) * 0.6
     let fade = std.num.max(u.sounding - u.held, 1).to_f32()
     let gain = u.gain / c.level
     for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
         let at = first + t.to_f64() * step
+        if bend != 0.0 { at += slide(t.to_f64(), bend) * step }
         while at >= loop_end { at -= period }
-        let (l, r) = audio.sinc_stereo_bandlimited(src, frames, at, step)
+        let (l, r) = filter.read(src, at)
         if at > loop_end - blend {
-            let (l2, r2) = audio.sinc_stereo_bandlimited(src, frames, at - period, step)
+            let (l2, r2) = filter.read(src, at - period)
             let x = ((at - loop_end + blend) / blend * std.f64.PI * 0.5).to_f32()
             l = l * std.f32.cos(x) + l2 * std.f32.sin(x)
             r = r * std.f32.cos(x) + r2 * std.f32.sin(x)
         }
-        let g = gain * ease(t.to_f32() / attack)
-        if t > u.held { g *= 1.0 - ease((t - u.held).to_f32() / fade) }
+        let g = gain * (if slurred { crossed(t.to_f32() / attack) } else { ease(t.to_f32() / attack) })
+        if u.swell_db != 0.0 { g *= audio.db_to_lin(u.swell_db * std.num.min(t.to_f32() / std.num.max(u.held, 1).to_f32(), 1.0)) }
+        if t > u.held {
+            let x = (t - u.held).to_f32() / fade
+            g *= if u.joins { crossed(1.0 - x) } else { 1.0 - ease(x) }
+        }
         out.samples[(start + t) * 2] += l * g
         out.samples[(start + t) * 2 + 1] += r * g
     }
 }
+
+/// Extra frames read by time `t` when the pitch starts `bend` semitones off and settles within 70 ms.
+priv fn slide(t: f64, bend: f64) -> f64 {
+    let span = 3_360.0
+    let x = std.num.min(t, span)
+    (std.f64.exp2(bend / 12.0) - 1.0) * (x - x * x / (2.0 * span))
+}
+
+/// Equal-power half of a crossfade.
+priv fn crossed(x: f32) -> f32 { std.f32.sin(std.num.clamp(x, 0.0, 1.0) * std.f32.PI * 0.5) }
 
 priv fn ease(x: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(std.num.clamp(x, 0.0, 1.0) * std.f32.PI) }
 
@@ -315,7 +431,7 @@ test "sampler: a sustained note outlasts its recording at an even level" {
         pack: "test", sustained: true
         zones: [SampleZone { key_lo: 0u8, key_hi: 127u8, root: 69u8, layers: [SampleLayer { vel_hi: 127u8, takes: ["a"] }] }]
     }
-    let s = Sampler { map, clips: [Clip.prepare("a", move tone, true)] }
+    let s = Sampler { map, clips: [Clip.prepare("a", move tone, Playback.Held)] }
     let out = s.play([Note { at_ns: 0, dur_ns: 5_000_000_000, midi: 69.0, vel: 0.62 }], 6_000_000_000, 1)
     for from in [24_000u64, 120_000, 220_000] {
         let db = 20.0 * std.f32.log10(span_rms(out, from, 9_600))

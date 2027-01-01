@@ -12,6 +12,10 @@ PACKS=(
   "virtuosity|sfzinstruments/virtuosity_drums|9f04cf9a734527edfbb0a4eee1f674e45bbf71bc|175 MB|/Samples/oh/ !/Samples/oh/snareoff/ !/Samples/oh/flatride/ /LICENSE /README.md"
   "doublebass|sfzinstruments/dsmolken.double-bass|c2985eb647109d2a8f30a70071e3e163339d7396|116 MB|/pizz/ !/pizz/noises/ /d_smolken_rubner_bass_pizz.sfz /LICENSE /readme.txt"
   "orchestra|sgossner/VSCO-2-CE|52ceb8232052f43e60090dbdccc6eff7d0252ac2|410 MB|/Strings/Violin?Section/susVib/ /Strings/Viola?Section/susvib/ /Strings/Cello?Section/susvib/ /Brass/Trumpet/sus/ /Brass/F?Horn/sus/ /Brass/Tenor?Trombone/sus/ /Woodwinds/Flute/susvib/ /Woodwinds/Clarinet/susLong/ /Percussion/Timpani/ !/Percussion/Timpani/Rolls/ /LICENSE /README.md"
+  "orchestra2|sgossner/VSCO-2-CE|52ceb8232052f43e60090dbdccc6eff7d0252ac2|337 MB|/Strings/Violin?Section/Pizz/ /Strings/Violin?Section/Spic/ /Strings/Viola?Section/pizz/ /Strings/Viola?Section/spic/ /Strings/Cello?Section/pizzT/ /Strings/Cello?Section/spic/ /Brass/Trumpet/stac/ /Brass/F?Horn/stac/ /Brass/Tenor?Trombone/stac/ /Woodwinds/Flute/stac/ /Woodwinds/Clarinet/stac/ /Strings/Harp/ /Keys/Organ/ /LICENSE /README.md"
+  "guitar|sfzinstruments/karoryfer.emilyguitar|b4920dc662fd9cad6dcaccdeecffdd91c8725d8c|121 MB|/notes/ /LICENSE /readme.txt"
+  "bassguitar|sfzinstruments/karoryfer.growlybass|4f483268fc66b5a6d5781d421c0d11b8d08d3fc6|178 MB|/sustain/ /LICENSE /readme.txt"
+  "voice|sfzinstruments/legato_vocal_tutorial|fac6461ee4c7f498b23246eced644616fa58d2ec|38 MB|/Samples/vowel_sustain/ /LICENSE /readme.txt"
 )
 
 usage() {

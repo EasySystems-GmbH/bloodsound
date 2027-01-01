@@ -40,7 +40,7 @@ priv fn note_rows(p: Piece) -> Vec<NoteRow> {
             out.push(NoteRow {
                 bus: b.name.clone(), bar, beat: round2(beat)
                 start_ms: n.at_ns / 1_000_000, length_ms: n.dur_ns / 1_000_000
-                pitch: pitch_name(std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()), vel: round2(n.vel.to_f64()), angle: b.angle()
+                pitch: pitch_name(std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()), vel: round2(n.vel.to_f64()), angle: round2(b.angle_at(n.at_ns))
             })
         }
     }

@@ -1,0 +1,178 @@
+/// Schon immer: original. Sixteen beats of C Dm Em G on a piano, whose last chord stays a question
+/// until the whole room has asked it. Chord sequence by the piece's owner, arranged for stereo and 5.1.
+namespace bloodsound.schon_immer
+
+priv struct Always { sound: str, bpm: f64, room: f64 }
+
+// The sequence as it is played at the piano: C C D D E E G - , G G E E D D G - .
+priv const SEED_RIGHT: str =
+    "[E4 G4 C5]:q [E4 G4 C5]:q [F4 A4 D5]:q [F4 A4 D5]:q | [G4 B4 E5]:q [G4 B4 E5]:q [B4 D5 G5]:h | [B4 D5 G5]:q [B4 D5 G5]:q [G4 B4 E5]:q [G4 B4 E5]:q | [F4 A4 D5]:q [F4 A4 D5]:q [D4 G4 B4]:h"
+priv const SEED_LEFT: str = "* [C2 C3]:h * [D2 D3]:h | * [E2 E3]:h * [G2 G3]:h | * [G2 G3]:h * [E2 E3]:h | * [D2 D3]:h * [G1 G2]:h"
+// The same harmony, loosened into waves.
+priv const WAVES: str =
+    "E4:e G4:e C5:e G4:e F4:e A4:e D5:e A4:e | G4:e B4:e E5:e B4:e G4:e B4:e D5:e G5:e | G5:e D5:e B4:e D5:e E5:e B4:e G4:e B4:e | D5:e A4:e F4:e A4:e B3:e D4:e G4:e B4:e"
+
+// Two tunes that fit the sequence; the first asks low, the second asks high.
+priv const ASK: str = "( G4:q. E4:e F4:q A4:q ) | ( B4:q. G4:e < D5:h ) | %1 ( D5:q B4:q G4:q. B4:e ) | > ( A4:q. F4:e G4:h ) | %0"
+priv const CALL: str = "( E5:q. C5:e D5:q F5:q ) | ( G5:q. E5:e < D5:h ) | %1 ( G5:q D5:q E5:q. G5:e ) | > ( F5:q. D5:e B4:h ) | %0"
+// A detour through A minor and F, in the same rhythm.
+priv const DETOUR: str = "( C5:q. B4:e A4:q C5:q ) | ( E5:q. C5:e < B4:h ) | %1 ( A4:q. C5:e E5:q G5:q ) | > ( F5:q. E5:e D5:h ) | %0"
+
+priv const PAD: str = "[E3 G3 C4]:h_ [F3 A3 D4]:h_ | [G3 B3 E4]:h_ [G3 B3 D4]:h_ | [G3 B3 D4]:h_ [G3 B3 E4]:h_ | [F3 A3 D4]:h_ [G3 B3 D4]:h_"
+priv const PAD_DETOUR: str = "[E3 A3 C4]:h_ [F3 A3 C4]:h_ | [G3 C4 E4]:h_ [G3 B3 D4]:h_ | [F3 A3 C4]:h_ [G3 C4 E4]:h_ | [F3 A3 D4]:h_ [G3 B3 D4]:h_"
+priv const LOW: str = "C2:q. C2:e D2:q. A1:e | E2:q. B1:e G1:h | G1:q. D2:e E2:q. E2:e | D2:q. A1:e G1:h"
+priv const LOW_DETOUR: str = "A1:q. A1:e F1:q. C2:e | C2:q. C2:e G1:h | F1:q. C2:e C2:q. C2:e | D2:q. A1:e G1:h"
+priv const PICKED: str =
+    "C3:e G3:e E4:e G3:e D3:e A3:e F4:e A3:e | E3:e B3:e G4:e B3:e G2:e D3:e B3:e D3:e | G2:e D3:e B3:e D3:e E3:e B3:e G4:e B3:e | D3:e A3:e F4:e A3:e G2:e D3:e G3:e B3:e"
+priv const PICKED_DETOUR: str =
+    "A2:e E3:e C4:e E3:e F2:e C3:e A3:e C3:e | C3:e G3:e E4:e G3:e G2:e D3:e B3:e D3:e | F2:e C3:e A3:e C3:e C3:e G3:e E4:e G3:e | D3:e A3:e F4:e A3:e G2:e D3:e G3:e B3:e"
+priv const PLUCKS: str = "r:e C4:e' E4:e' G4:e' r:e D4:e' F4:e' A4:e' | r:e E4:e' G4:e' B4:e' r:e D4:e' G4:e' B4:e' | r:e D4:e' G4:e' B4:e' r:e E4:e' G4:e' B4:e' | r:e D4:e' F4:e' A4:e' r:e D4:e' G4:e' B4:e'"
+priv const HARP: str =
+    "C4:e3 E4:e3 G4:e3 C5:e3 G4:e3 E4:e3 D4:e3 F4:e3 A4:e3 D5:e3 A4:e3 F4:e3 | E4:e3 G4:e3 B4:e3 E5:e3 B4:e3 G4:e3 G4:e3 B4:e3 D5:e3 G5:e3 D5:e3 B4:e3 | G4:e3 B4:e3 D5:e3 G5:e3 D5:e3 B4:e3 E4:e3 G4:e3 B4:e3 E5:e3 B4:e3 G4:e3 | D4:e3 F4:e3 A4:e3 D5:e3 A4:e3 F4:e3 D4:e3 G4:e3 B4:e3 D5:e3 G5:e3 B5:e3"
+priv const MEN: str = "[C3 G3 C4]:h_ [D3 A3 D4]:h_ | [E3 B3 E4]:h_ [D3 G3 B3]:h_ | [D3 G3 B3]:h_ [E3 B3 E4]:h_ | [D3 A3 D4]:h_ [D3 G3 B3]:h_"
+priv const MEN_DETOUR: str = "[A2 E3 C4]:h_ [A2 F3 C4]:h_ | [C3 G3 E4]:h_ [B2 G3 D4]:h_ | [C3 F3 C4]:h_ [C3 G3 E4]:h_ | [D3 A3 D4]:h_ [D3 G3 B3]:h_"
+
+/// A tune with its two dynamics filled in, moved by octaves.
+priv fn tune(text: str, from: str, top: str, octaves: i32) -> str {
+    let out: Vec<u8> = []
+    let filled = text.replace("%1", top).replace(" | %0", " $from")
+    for i in 0..filled.len() {
+        let c = filled.byte(i)
+        out.push(if c >= '0' && c <= '9' { (c.to_i32() + octaves).to_u8() } else { c })
+    }
+    "$from ${str.from_utf8(out) ?? ""}"
+}
+
+priv struct Player { name: str, angle: f64, spread: f64, pan: f32, gain_db: f32, lfe: f32, map: bloodsound.SampleMap, patch: audio.AnalogPatch, music: Vec<(u32, str)> }
+
+impl bloodsound.Composer for Always {
+    fn bind(mut p: bloodsound.PieceParams) -> Always fails { bloodsound.Error } {
+        Always {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 80.0, min: 50.0, max: 120.0, help: "Quarter notes per minute at the start" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.20, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Always) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        for (name, bars) in [("Allein", 8u32), ("Zu zweit", 8u32), ("Aufbruch", 8u32), ("Umweg", 8u32), ("Alle", 16u32), ("Zuhause", 6u32)] { let _ = form.push(name, bars) }
+        form.ramp((15u32, 1.0), (17u32, 1.0), c.bpm * 1.08)
+        form.ramp((31u32, 3.0), (33u32, 1.0), c.bpm * 1.12)
+        form.ramp((47u32, 1.0), (49u32, 1.0), c.bpm * 0.86)
+        form.ramp((51u32, 1.0), (52u32, 4.0), c.bpm * 0.62)
+        let recorded = c.sound == "recorded"
+        // The models fade sooner than the recordings, so their version ends earlier.
+        let early_ns: u64 = if recorded { 0 } else { 1_300_000_000 }
+        let mix = bloodsound.Mix.new(form.duration_ns() - early_ns)
+        let fx = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 2.4 }
+
+        let right = bloodsound.Part.new()
+        let left = bloodsound.Part.new()
+        right.write(form, 1, "p $SEED_RIGHT")?
+        left.write(form, 1, "p $SEED_LEFT")?
+        right.write(form, 5, "mp $WAVES")?
+        left.write(form, 5, "p $SEED_LEFT")?
+        right.write(form, 9, "p $WAVES")?
+        left.write(form, 9, "p $SEED_LEFT")?
+        right.write(form, 13, "p $WAVES")?
+        left.write(form, 13, "p $SEED_LEFT")?
+        for bar in [17u32, 21u32] { right.write(form, bar, "mp $SEED_RIGHT")?; left.write(form, bar, "mp $SEED_LEFT")? }
+        for bar in [33u32, 37u32, 41u32, 45u32] { right.write(form, bar, "f $SEED_RIGHT")?; left.write(form, bar, "f $SEED_LEFT")? }
+        // Alone again. This time the G goes home.
+        right.write(form, 49, "p $SEED_RIGHT | pp [E4 G4 C5]:w~ | [E4 G4 C5]:w")?
+        left.write(form, 49, "p $SEED_LEFT | pp * [C2 G2 C3]:w~ | [C2 G2 C3]:w")?
+        right.humanize(7.0, 0.03, 11)
+        left.humanize(7.0, 0.03, 12)
+        let pedal = left.pedal_ns.view_of()
+        for (name, notes, gain_db) in [("piano right", right.notes.clone(), 0.0f32), ("piano left", left.notes.clone(), -1.0f32)] {
+            let on = bloodsound.BusOptions { fx, gain_db, place: .Some(bloodsound.Place { angle: 0.0, spread: 26.0 }) }
+            if recorded { mix.play_recorded(name, notes.view_of(), bloodsound.grand_map(), pedal, on) }
+            else { mix.play(name, notes.view_of(), bloodsound.Piano { pedal_ns: pedal.to_vec() }, bloodsound.BusOptions { gain_db: gain_db + 13.0, ..on }) }
+        }
+
+        let low_ask = tune(ASK, "mp", "mf", -1i32)
+        let warm = bloodsound.patch_pad()
+        let pluck = bloodsound.patch_pluck()
+        let lead = bloodsound.patch_lead()
+        let players: Vec<Player> = [
+            Player { name: "cellos", angle: 40.0, spread: 12.0, pan: 0.35, gain_db: 2.0, lfe: 0.4, map: bloodsound.cellos_map(), patch: lead.clone(), music: [
+                (9u32, low_ask.clone()), (13u32, low_ask.clone()), (25u32, "mp $PAD_DETOUR"), (29u32, "mf $PAD_DETOUR"), (33u32, tune(ASK, "f", "ff", -1i32)), (37u32, tune(ASK, "f", "ff", -1i32))
+                (41u32, tune(ASK, "f", "ff", -1i32)), (45u32, tune(ASK, "f", "ff", -1i32)), (52u32, "r:h pp G2:h | C3:w~ | C3:h r:h")
+            ] }
+            Player { name: "violas", angle: 110.0, spread: 14.0, pan: 0.2, gain_db: -2.5, lfe: 0.0, map: bloodsound.violas_map(), patch: warm.clone(), music: [
+                (13u32, "pp $PAD"), (17u32, "p $PAD"), (21u32, "mp $PAD"), (33u32, "mf $PAD"), (37u32, "mf $PAD"), (41u32, "f $PAD"), (45u32, "f $PAD")
+            ] }
+            Player { name: "violins", angle: -38.0, spread: 14.0, pan: -0.35, gain_db: 5.0, lfe: 0.0, map: bloodsound.violins_map(), patch: lead.clone(), music: [
+                (9u32, "pizz p $PLUCKS"), (13u32, "pizz mp $PLUCKS"), (17u32, tune(ASK, "mp", "mf", 0i32)), (21u32, tune(CALL, "mf", "f", 0i32)), (25u32, tune(DETOUR, "mp", "mf", 0i32)), (29u32, tune(DETOUR, "mf", "f", 0i32))
+                (33u32, tune(CALL, "f", "ff", 0i32)), (37u32, tune(CALL, "f", "ff", 0i32)), (41u32, tune(CALL, "f", "ff", 0i32)), (45u32, tune(CALL, "f", "ff", 0i32))
+            ] }
+            Player { name: "harp", angle: 0.0, spread: 10.0, pan: 0.0, gain_db: 2.0, lfe: 0.0, map: bloodsound.harp_map(), patch: pluck.clone(), music: [
+                (13u32, "p $HARP"), (21u32, "mp $HARP"), (33u32, "mf $HARP"), (37u32, "mf $HARP"), (41u32, "f $HARP"), (45u32, "f $HARP")
+                (53u32, "p C4:s E4:s G4:s C5:s E5:s G5:s C6:q. r:q | r:w")
+            ] }
+            Player { name: "guitar", angle: 60.0, spread: 14.0, pan: 0.55, gain_db: 0.0, lfe: 0.0, map: bloodsound.electric_guitar_map(), patch: pluck.clone(), music: [
+                (17u32, "mp $PICKED"), (21u32, "mf $PICKED"), (25u32, "mp $PICKED_DETOUR"), (29u32, "mf $PICKED_DETOUR"), (33u32, "f $PICKED"), (37u32, "f $PICKED"), (41u32, "f $PICKED"), (45u32, "f $PICKED")
+            ] }
+            Player { name: "bass", angle: 0.0, spread: 8.0, pan: 0.0, gain_db: 4.0, lfe: 3.0, map: bloodsound.bass_guitar_map(), patch: bloodsound.patch_bass(), music: [
+                (17u32, "mp $LOW"), (21u32, "mf $LOW"), (25u32, "mp $LOW_DETOUR"), (29u32, "mf $LOW_DETOUR"), (33u32, "f $LOW"), (37u32, "f $LOW"), (41u32, "f $LOW"), (45u32, "f $LOW")
+            ] }
+            Player { name: "horns", angle: -110.0, spread: 14.0, pan: -0.25, gain_db: 1.0, lfe: 0.0, map: bloodsound.horn_map(), patch: lead.clone(), music: [
+                (29u32, "p < $PAD_DETOUR f"), (41u32, tune(ASK, "f", "ff", 0i32)), (45u32, tune(ASK, "f", "ff", 0i32))
+            ] }
+            Player { name: "organ", angle: 180.0, spread: 60.0, pan: 0.0, gain_db: -7.0, lfe: 0.0, map: bloodsound.organ_map(), patch: warm.clone(), music: [(41u32, "mf $PAD"), (45u32, "ff $PAD")] }
+            Player { name: "organ pedal", angle: 180.0, spread: 50.0, pan: 0.0, gain_db: -4.0, lfe: 2.5, map: bloodsound.organ_pedal_map(), patch: warm.clone(), music: [
+                (41u32, "mf C2:h_ D2:h_ | E2:h_ G2:h_ | G2:h_ E2:h_ | D2:h_ G2:h_"), (45u32, "ff C2:h_ D2:h_ | E2:h_ G2:h_ | G2:h_ E2:h_ | D2:h_ G2:h_")
+            ] }
+            Player { name: "choir", angle: 180.0, spread: 62.0, pan: 0.0, gain_db: -2.0, lfe: 0.0, map: bloodsound.mens_choir_map(), patch: warm.clone(), music: [
+                (25u32, "pp $MEN_DETOUR"), (29u32, "p $MEN_DETOUR"), (33u32, "mp $MEN"), (37u32, "mf $MEN"), (41u32, "f $MEN"), (45u32, "f $MEN")
+            ] }
+            Player { name: "timpani", angle: 180.0, spread: 20.0, pan: 0.0, gain_db: 17.0, lfe: 1.5, map: bloodsound.timpani_map(), patch: bloodsound.patch_bass(), music: [
+                (32u32, "r:h pp < G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t G2:t | f C3:q r:h."), (40u32, "r:h. mf G2:e G2:e | f C3:q r:h."), (48u32, "r:h f G2:h")
+            ] }
+        ]
+        let seed: u64 = 60
+        for p in players {
+            let part = bloodsound.Part.new()
+            for (bar, music) in p.music { part.write(form, bar, music)? }
+            seed += 1
+            let notes: Vec<bloodsound.Note> = if p.name == "choir" && recorded { bloodsound.ensemble(part.notes.view_of(), 4, seed) } else {
+                part.humanize(6.0, 0.02, seed)
+                part.notes.clone()
+            }
+            let tone = if p.name == "guitar" { bloodsound.Fx { drive: 0.25, low_pass_hz: .Some(4600.0), chorus: 0.25, ..fx } }
+                else if p.name == "choir" { bloodsound.Fx { chorus: 0.35, reverb_mix: fx.reverb_mix * 1.8, ..fx } }
+                else if p.name == "bass" { bloodsound.Fx { drive: 0.15 } } else { fx }
+            let on = bloodsound.BusOptions { fx: tone, gain_db: p.gain_db, pan: p.pan, place: .Some(bloodsound.Place { angle: p.angle, spread: p.spread, lfe: p.lfe }) }
+            if recorded { mix.play_recorded(p.name, notes.view_of(), p.map.clone(), [], on) }
+            else { mix.play_synth(p.name, notes.view_of(), p.patch, bloodsound.BusOptions { gain_db: p.gain_db + modelled_trim(p.name), ..on }) }
+        }
+        // The harp wanders once round the listener per phrase, and comes home with the last run.
+        let way: Vec<bloodsound.Waypoint> = []
+        for (bar, turns) in [(13u32, 0.0f64), (17u32, 1.0), (21u32, 1.0), (25u32, 2.0), (33u32, 2.0), (49u32, 6.0)] { way.push(bloodsound.Waypoint { at_ns: form.at_ns(bar, 1.0), angle: turns * 360.0 }) }
+        mix.travel("harp", move way)?
+
+        let drums = bloodsound.Part.new()
+        let on_bars = [(17u32, 24u32, false), (25u32, 32u32, false), (33u32, 48u32, true)]
+        for (first, last, full) in on_bars {
+            let span = bloodsound.BarSpan { first, last }
+            drums.drum(form, span, bloodsound.Drum.Kick, if full { "x.....x.x.....x." } else { "x.......x......." })?
+            drums.drum(form, span, if full { bloodsound.Drum.Snare } else { bloodsound.Drum.Rim }, "....x.......x...")?
+            drums.drum(form, span, if full { bloodsound.Drum.Ride } else { bloodsound.Drum.ClosedHat }, "x.x.x.x.x.x.x.x.")?
+        }
+        for bar in [17u32, 33u32, 41u32, 49u32] { drums.drum(form, bloodsound.BarSpan { first: bar, last: bar }, bloodsound.Drum.Crash, if bar == 17u32 { "o..............." } else { "x..............." })? }
+        let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.10, reverb_s: 1.6 }, gain_db: 10.0, place: .Some(bloodsound.Place { angle: 0.0, spread: 32.0, lfe: 0.6 }) }
+        if recorded { mix.play_recorded("drums", drums.notes.view_of(), bloodsound.jazz_kit_map(), [], on) }
+        else { mix.play("drums", drums.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -6.0, ..on }) }
+        bloodsound.Piece { title: "Schon immer", form, mix, target: bloodsound.Target { lufs: -16.0 } }
+    }
+}
+
+/// Level of a player's synthesizer against its recording.
+priv fn modelled_trim(name: str) -> f32 {
+    if name == "timpani" { -14.0 } else if name == "bass" { -7.0 } else if name.starts_with("organ") { 7.0 } else { 0.0 }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Always>(std.os.args()) }
+}

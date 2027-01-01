@@ -1,0 +1,232 @@
+/// Music read from a file, and its way into the notation of `Part.write`: notes are put on a grid of
+/// sixty-fourths and triplets, sorted into voices and written bar by bar.
+namespace bloodsound
+
+/// Ticks per quarter note. Sixty-fourths are 6, sixteenth triplets 16.
+pub const IMPORT_TICKS: u64 = 96
+
+pub struct ImportedNote {
+    /// Ticks from the start of the file.
+    pub at: u64
+    pub len: u64
+    pub midi: u8
+    pub vel: f32
+    pub stroke: Stroke = Stroke.Open
+}
+
+pub struct ImportedTrack {
+    pub name: str
+    /// General MIDI program, 0 to 127.
+    pub program: u8 = 0
+    pub drums: bool = false
+    pub notes: Vec<ImportedNote> = []
+}
+
+pub struct ImportedScore {
+    pub title: str = ""
+    pub beats_per_bar: u32 = 4
+    /// Length of an opening bar that is not full.
+    pub pickup: u64 = 0
+    /// Instants and quarter notes per minute, in time order.
+    pub tempos: Vec<(u64, f64)> = []
+    pub tracks: Vec<ImportedTrack> = []
+    /// What could not be kept, for the person importing.
+    pub remarks: Vec<str> = []
+}
+
+/// Spelled value, longest first, for lengths one symbol can hold.
+priv const VALUES: [(u64, str); 17] = [
+    (384u64, "w"), (288u64, "h."), (256u64, "w3"), (192u64, "h"), (144u64, "q."), (128u64, "h3"), (96u64, "q"), (72u64, "e."), (64u64, "q3")
+    (48u64, "e"), (36u64, "s."), (32u64, "e3"), (24u64, "s"), (16u64, "s3"), (12u64, "t"), (8u64, "t3"), (6u64, "x")
+]
+
+/// Notation for a length, tied from as few values as possible. `.None` when nothing adds up.
+pub fn spell_ticks(ticks: u64) -> Option<str> {
+    for (v, name) in VALUES { if v == ticks { return .Some(name.clone()) } }
+    for (v, name) in VALUES { for (w, other) in VALUES { if v + w == ticks { return .Some("$name+$other") } } }
+    for (v, name) in VALUES {
+        if v < ticks && v >= 48 { if spell_ticks(ticks - v) is .Some(rest) { return .Some("$name+$rest") } }
+    }
+    .None
+}
+
+priv fn snap(at: u64, step: u64) -> u64 { (at + step / 2) / step * step }
+
+/// Puts every start and end on the grid its beat suits best: sixteenths, triplets or thirty-seconds.
+/// Returns how many notes moved audibly.
+pub fn ImportedTrack.quantize(mut t: ImportedTrack) -> u64 {
+    let beats: u64 = 1
+    for n in t.notes { beats = std.num.max(beats, (n.at + n.len) / IMPORT_TICKS + 2) }
+    // A finer grid has to earn its place: each note on it costs that many ticks.
+    let grids: [(u64, u64); 3] = [(24u64, 0u64), (16u64, 1u64), (12u64, 4u64)]
+    let best: Vec<u64> = Vec.filled(beats, 24)
+    let least: Vec<u64> = Vec.filled(beats, 1_000_000_000)
+    for (step, toll) in grids {
+        let cost: Vec<u64> = Vec.filled(beats, 0)
+        for n in t.notes { cost[n.at / IMPORT_TICKS] += apart(n.at, snap(n.at, step)) + toll }
+        for b in 0..beats { if cost[b] < least[b] { least[b] = cost[b]; best[b] = step } }
+    }
+    let moved: u64 = 0
+    for i in 0..t.notes.len() {
+        let n = t.notes[i].clone()
+        let end = n.at + n.len
+        let at = snap(n.at, best[n.at / IMPORT_TICKS])
+        let to = snap(end, best[end / IMPORT_TICKS])
+        if apart(at, n.at) > 4 { moved += 1 }
+        t.notes[i].at = at
+        t.notes[i].len = std.num.max(to, at + 12) - at
+    }
+    moved
+}
+
+/// Folds notes outside C0 to C9 back in by octaves. Returns how many.
+pub fn ImportedTrack.fold(mut t: ImportedTrack) -> u64 {
+    let moved: u64 = 0
+    for i in 0..t.notes.len() {
+        let m = t.notes[i].midi
+        if m >= 12u8 && m <= 120u8 { continue }
+        t.notes[i].midi = if m < 12u8 { m + 12u8 } else { m - 12u8 }
+        moved += 1
+    }
+    moved
+}
+
+/// The kit piece that stands in for a General MIDI drum.
+pub fn kit_piece(key: u8) -> u8 {
+    let d = if key <= 36u8 { Drum.Kick } else if key == 37u8 { Drum.Rim } else if key <= 40u8 { Drum.Snare }
+        else if key == 42u8 { Drum.ClosedHat } else if key == 44u8 { Drum.PedalHat } else if key == 46u8 { Drum.OpenHat }
+        else if key <= 45u8 { Drum.LowTom } else if key == 47u8 || key == 48u8 || key == 50u8 { Drum.HighTom }
+        else if key == 49u8 || key == 52u8 || key == 55u8 || key == 57u8 { Drum.Crash }
+        else if key == 51u8 || key == 53u8 || key == 59u8 { Drum.Ride } else { Drum.Rim }
+    d.midi()
+}
+
+/// Readies drums for writing: kit pieces only, in two voices, skins and cymbals, whose strokes last
+/// until the next one or the next beat.
+pub fn ImportedTrack.as_kit(t: ImportedTrack) -> Vec<ImportedTrack> {
+    let out: Vec<ImportedTrack> = []
+    for metal in [false, true] {
+        let hits: Vec<ImportedNote> = []
+        for n in t.notes {
+            let key = kit_piece(n.midi)
+            if (key >= 42u8 && key != 45u8 && key != 48u8) == metal { hits.push(ImportedNote { midi: key, ..n.clone() }) }
+        }
+        if hits.is_empty() { continue }
+        hits.sort_by { (a: ImportedNote, b: ImportedNote) -> Ordering => a.at.cmp(b.at) }
+        for i in 0..hits.len() {
+            let len = IMPORT_TICKS - hits[i].at % IMPORT_TICKS
+            for j in i + 1..hits.len() { if hits[j].at > hits[i].at { len = std.num.min(len, hits[j].at - hits[i].at); break } }
+            hits[i].len = len
+        }
+        out.push(ImportedTrack { name: t.name.clone(), drums: true, notes: hits })
+    }
+    out
+}
+
+priv fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// The mark nearest to `vel`. `now` stays unless another one fits clearly better.
+priv fn dynamic_word(vel: f32, now: str) -> str {
+    if dynamic_vel(now) is .Some(v) { if (v - vel).abs() < 0.09 { return now.clone() } }
+    if vel < 0.32 { "pp" } else if vel < 0.44 { "p" } else if vel < 0.56 { "mp" } else if vel < 0.70 { "mf" } else if vel < 0.86 { "f" } else { "ff" }
+}
+
+/// Notes that start and end together.
+priv struct Chord { at: u64, len: u64, keys: Vec<u8>, vel: f32, stroke: Stroke }
+
+/// Sorts a track into voices in which nothing overlaps.
+priv fn voices_of(t: ImportedTrack) -> Vec<Vec<Chord>> {
+    let notes = t.notes.clone()
+    notes.sort_by { (a: ImportedNote, b: ImportedNote) -> Ordering => (a.at * 100_000 + a.len).cmp(b.at * 100_000 + b.len) }
+    let chords: Vec<Chord> = []
+    for n in notes {
+        let last = chords.len()
+        if last > 0 && chords[last - 1].at == n.at && chords[last - 1].len == n.len && chords[last - 1].stroke == n.stroke {
+            if !chords[last - 1].keys.contains(n.midi) { chords[last - 1].keys.push(n.midi) }
+            continue
+        }
+        chords.push(Chord { at: n.at, len: n.len, keys: [n.midi], vel: n.vel, stroke: n.stroke })
+    }
+    let voices: Vec<Vec<Chord>> = []
+    for c in chords {
+        let free: Option<u64> = .None
+        // A little overlap is a player's legato, not a second voice.
+        for v in 0..voices.len() {
+            let end = voices[v][voices[v].len() - 1]
+            let over = end.at + end.len - std.num.min(c.at, end.at + end.len)
+            if over == 0 || (over <= 24 && over * 4 <= end.len) { free = .Some(v); break }
+        }
+        if free is .Some(v) {
+            let last = voices[v].len() - 1
+            voices[v][last].len = std.num.min(voices[v][last].len, c.at - voices[v][last].at)
+            voices[v].push(c.clone())
+        } else { voices.push([c.clone()]) }
+    }
+    voices
+}
+
+/// The track as notation, one text per voice, each starting at bar `1`, or at bar `0` with a pickup.
+/// `bars` counts full bars. Fails on a length that the notation cannot spell.
+pub fn ImportedTrack.write(t: ImportedTrack, beats_per_bar: u32, pickup: u64, bars: u32) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    let per = beats_per_bar.to_u64() * IMPORT_TICKS
+    let total = pickup + bars.to_u64() * per
+    for voice in voices_of(t) {
+        let text = ""
+        let now: u64 = 0
+        let word = ""
+        for c in voice {
+            write_span(mut text, "r", "", now, c.at - std.num.min(now, c.at), pickup, per)?
+            let wanted = dynamic_word(c.vel, word)
+            if wanted != word { text.push("$wanted "); word = wanted }
+            let names: Vec<str> = []
+            let keys = c.keys.clone()
+            keys.sort()
+            for k in keys { names.push(pitch_name(k)) }
+            let head = if names.len() == 1 { names[0].clone() } else { "[${std.text.join(names, " ")}]" }
+            write_span(mut text, head, if c.stroke == Stroke.Short { "'" } else { "" }, c.at, c.len, pickup, per)?
+            now = c.at + c.len
+        }
+        write_span(mut text, "r", "", now, total - std.num.min(now, total), pickup, per)?
+        out.push(text.trim())
+    }
+    out
+}
+
+/// Writes one note or rest from tick `at`, cut at bar lines and tied across them.
+priv fn write_span(mut text: str, head: str, mark: str, at: u64, len: u64, pickup: u64, per: u64) fails { Error } {
+    let now = at
+    let left = len
+    while left > 0 {
+        let line = if now < pickup { pickup } else { pickup + ((now - pickup) / per + 1) * per }
+        let here = std.num.min(left, line - now)
+        let .Some(value) = spell_ticks(here) else { fail err(ErrorKind.Music, "a length of $here/96 quarter notes cannot be written") }
+        let tie = if head != "r" && here < left { "~" } else { "" }
+        text.push("$head:$value${if tie.len() > 0 { tie } else { mark }} ")
+        now += here
+        left -= here
+        if now == line {
+            let bar = if line < pickup + per { 0 } else { (line - pickup) / per }
+            // Four bars a line, so that people can find their way.
+            text.push(if bar > 0 && bar % 4 == 0 { "|\n" } else { "| " })
+        }
+    }
+}
+
+test "import: lengths, grids, voices and bar lines" {
+    assert spell_ticks(96) == .Some("q") && spell_ticks(120) == .Some("q+s") && spell_ticks(32) == .Some("e3")
+    assert spell_ticks(5) is .None
+    let t = ImportedTrack { name: "t", notes: [
+        ImportedNote { at: 2, len: 90, midi: 60u8, vel: 0.62 }, ImportedNote { at: 97, len: 31, midi: 62u8, vel: 0.62 }, ImportedNote { at: 129, len: 30, midi: 64u8, vel: 0.62 }
+        ImportedNote { at: 161, len: 30, midi: 65u8, vel: 0.62 }, ImportedNote { at: 192, len: 192, midi: 67u8, vel: 0.9 }, ImportedNote { at: 192, len: 192, midi: 72u8, vel: 0.9 }
+        ImportedNote { at: 0, len: 288, midi: 48u8, vel: 0.4 }
+    ] }
+    let _ = t.quantize()
+    let voices = t.write(3u32, 0, 2u32)?
+    assert voices == ["mf C4:q D4:e3 E4:e3 F4:e3 ff [G4 C5]:q~ | [G4 C5]:q r:h |", "p C3:h. | r:h. |"]
+    let form = Form.meter(120.0, 3u32)
+    let _ = form.push("A", 2u32)
+    let p = Part.new()
+    for v in voices { p.write(form, 1, v[0..v.len() - 2])? }
+    assert p.notes.len() == 7
+}

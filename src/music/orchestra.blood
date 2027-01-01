@@ -2,62 +2,116 @@
 /// a note as long as it is written. The pack names its octaves one below the sounding pitch.
 namespace bloodsound
 
-/// Recordings `<stem><note><ending>`, one zone per note. `endings` pairs each loudness with the highest
-/// velocity it answers.
-priv fn sustained_map(stem: str, notes: [str], endings: [(str, u8)], attack_s: f32, release_s: f32) -> SampleMap {
-    let roots: Vec<u8> = []
-    for n in notes { roots.push((parse_pitch(n) ?? 48u8) + 12u8) }
+/// One zone per recorded note, each reaching halfway to its neighbours. `roots` are sounding pitches.
+pub fn spread_zones(roots: [u8], layers: [Vec<SampleLayer>]) -> Vec<SampleZone> {
     let zones: Vec<SampleZone> = []
-    for z in 0..notes.len {
-        let layers: Vec<SampleLayer> = []
-        for (ending, vel_hi) in endings { layers.push(SampleLayer { vel_hi, takes: ["$stem${notes[z]}$ending.wav"] }) }
+    for z in 0..roots.len {
         zones.push(SampleZone {
             key_lo: if z == 0 { 0u8 } else { (roots[z - 1] + roots[z]) / 2u8 + 1u8 }
-            key_hi: if z + 1 == notes.len { 127u8 } else { (roots[z] + roots[z + 1]) / 2u8 }
-            root: roots[z], layers
+            key_hi: if z + 1 == roots.len { 127u8 } else { (roots[z] + roots[z + 1]) / 2u8 }
+            root: roots[z], layers: layers[z].clone()
         })
     }
-    SampleMap { pack: "orchestra", zones, sustained: true, attack_s, release_s }
+    zones
+}
+
+/// Recordings `<stem><note><ending>`. `endings` pairs the takes of each loudness with the highest
+/// velocity it answers.
+priv fn named_zones(stem: str, notes: [str], endings: [(Vec<str>, u8)]) -> Vec<SampleZone> {
+    let roots: Vec<u8> = []
+    let all: Vec<Vec<SampleLayer>> = []
+    for n in notes {
+        roots.push((parse_pitch(n) ?? 48u8) + 12u8)
+        let layers: Vec<SampleLayer> = []
+        for (takes, vel_hi) in endings {
+            let files: Vec<str> = []
+            for t in takes { files.push("$stem$n$t.wav") }
+            layers.push(SampleLayer { vel_hi, takes: files })
+        }
+        all.push(layers)
+    }
+    spread_zones(roots.view_of(), all.view_of())
+}
+
+priv fn sustained_map(stem: str, notes: [str], endings: [(str, u8)], attack_s: f32, release_s: f32) -> SampleMap {
+    let single: Vec<(Vec<str>, u8)> = []
+    for (ending, vel_hi) in endings { single.push(([ending.clone()], vel_hi)) }
+    SampleMap { pack: "orchestra", zones: named_zones(stem, notes, single.view_of()), sustained: true, attack_s, release_s }
+}
+
+/// Two turns of each loudness `v1`, `v2`, ... for short and plucked notes.
+priv fn stroke_set(stroke: Stroke, stem: str, notes: [str], loudnesses: u64, turn: str, tail: str, ring_s: f32) -> StrokeSet {
+    let endings: Vec<(Vec<str>, u8)> = []
+    for v in 0..loudnesses {
+        let hi = if v + 1 == loudnesses { 127u8 } else if loudnesses == 2 { 62u8 } else { [50u8, 88u8][v] }
+        endings.push((["_v${v + 1}_${turn}1$tail", "_v${v + 1}_${turn}2$tail"], hi))
+    }
+    StrokeSet { stroke, pack: "orchestra2", zones: named_zones(stem, notes, endings.view_of()), ring_s }
 }
 
 /// Violin section with vibrato, G3 to D6.
 pub fn violins_map() -> SampleMap {
-    sustained_map("Strings/Violin Section/susVib/VlnEns_susVib_", ["G2", "A2", "B2", "D3", "F#3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1", 40u8), ("_v2", 127u8)], 0.07, 0.28)
+    let map = sustained_map("Strings/Violin Section/susVib/VlnEns_susVib_", ["G2", "A2", "B2", "D3", "F#3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1", 40u8), ("_v2", 127u8)], 0.07, 0.28)
+    map.strokes.push(stroke_set(Stroke.Short, "Strings/Violin Section/Spic/VlnEns_Spic_", ["G2", "A2", "B2", "D3", "F#3", "A3", "C4", "E4", "G4", "B4", "D5"], 2, "rr", "", 0.25))
+    map.strokes.push(stroke_set(Stroke.Pluck, "Strings/Violin Section/Pizz/VlnEns_Pizz_", ["G2", "A2", "B2", "D3", "F#3", "A3", "C4", "E4", "G4", "B4", "D5"], 2, "rr", "", 0.9))
+    map
 }
 
 /// Viola section with vibrato, C3 to D6.
 pub fn violas_map() -> SampleMap {
-    sustained_map("Strings/Viola Section/susvib/ViolaEns_susvib_", ["C2", "D2", "E2", "G2", "B2", "D3", "F3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1_1", 40u8), ("_v2_1", 127u8)], 0.08, 0.30)
+    let map = sustained_map("Strings/Viola Section/susvib/ViolaEns_susvib_", ["C2", "D2", "E2", "G2", "B2", "D3", "F3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1_1", 40u8), ("_v2_1", 127u8)], 0.08, 0.30)
+    map.strokes.push(stroke_set(Stroke.Short, "Strings/Viola Section/spic/Violas_spic_", ["C2", "E2", "G2", "B2", "D3", "F3", "A3", "C4", "E4", "G4", "B4"], 2, "rr", "", 0.25))
+    map.strokes.push(stroke_set(Stroke.Pluck, "Strings/Viola Section/pizz/ViolaEns_pizz_", ["C2", "E2", "G2", "B2", "D3", "F3", "A3", "C4", "E4", "G4", "B4"], 2, "rr", "", 0.9))
+    map
 }
 
 /// Cello section with vibrato, C2 to F5.
 pub fn cellos_map() -> SampleMap {
-    sustained_map("Strings/Cello Section/susvib/susvib_", ["C1", "E1", "G1", "B1", "D2", "F2", "A2", "C3", "E3", "G3", "B3", "D4", "F4"], [("_v1_1", 40u8), ("_v3_1", 127u8)], 0.08, 0.30)
+    let map = sustained_map("Strings/Cello Section/susvib/susvib_", ["C1", "E1", "G1", "B1", "D2", "F2", "A2", "C3", "E3", "G3", "B3", "D4", "F4"], [("_v1_1", 40u8), ("_v3_1", 127u8)], 0.08, 0.30)
+    map.strokes.push(stroke_set(Stroke.Short, "Strings/Cello Section/spic/spic_", ["C1", "E1", "G1", "B1", "D2", "F2", "A2", "C3", "E3", "G3", "B3", "D4", "F4"], 2, "RR", "", 0.28))
+    map.strokes.push(stroke_set(Stroke.Pluck, "Strings/Cello Section/pizzT/pizzT_", ["C1", "E1", "G1", "B1", "D2", "F2", "A2", "C3", "E3", "G3", "B3", "D4", "F4"], 2, "RR", "", 1.2))
+    // The soft D5 pizzicato holds a wrong note; the firm one plays both.
+    let firm = map.strokes[1].zones[11].layers[1].clone()
+    map.strokes[1].zones[11].layers = [firm]
+    map
 }
 
 /// Trumpet, F3 to C6. Turns brassy from mf.
 pub fn trumpet_map() -> SampleMap {
-    sustained_map("Brass/Trumpet/sus/Sum_SHTrumpet_sus_", ["F2", "A2", "C3", "D#3", "G3", "A#3", "D4", "F4", "A4", "C5"], [("_v1_rr1", 72u8), ("_v3_rr1", 127u8)], 0.02, 0.16)
+    let map = sustained_map("Brass/Trumpet/sus/Sum_SHTrumpet_sus_", ["F2", "A2", "C3", "D#3", "G3", "A#3", "D4", "F4", "A4", "C5"], [("_v1_rr1", 72u8), ("_v3_rr1", 127u8)], 0.02, 0.16)
+    map.strokes.push(stroke_set(Stroke.Short, "Brass/Trumpet/stac/Sum_SHTrumpet_stac_", ["F2", "A2", "C3", "D#3", "G3", "A#3", "D4", "F4", "A4", "C5"], 3, "rr", "", 0.22))
+    map
 }
 
 /// French horn, A#2 to C5.
 pub fn horn_map() -> SampleMap {
-    sustained_map("Brass/F Horn/sus/MOHorn_sus_", ["A#1", "D2", "F2", "A2", "C3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.22)
+    let map = sustained_map("Brass/F Horn/sus/MOHorn_sus_", ["A#1", "D2", "F2", "A2", "C3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.22)
+    map.strokes.push(stroke_set(Stroke.Short, "Brass/F Horn/stac/MOHorn_stac_", ["D2", "F2", "A2", "C3", "D4"], 3, "rr", "", 0.25))
+    map
 }
 
 /// Tenor trombone, D#2 to F4.
 pub fn trombone_map() -> SampleMap {
-    sustained_map("Brass/Tenor Trombone/sus/tenortbn_sus_", ["D#1", "F1", "A#1", "D2", "F2", "C3", "D#3", "F3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.20)
+    let map = sustained_map("Brass/Tenor Trombone/sus/tenortbn_sus_", ["D#1", "F1", "A#1", "D2", "F2", "C3", "D#3", "F3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.20)
+    map.strokes.push(stroke_set(Stroke.Short, "Brass/Tenor Trombone/stac/tenortbn_stac_", ["F1", "A#1", "F2", "A#2", "D3", "F3"], 3, "rr", "", 0.25))
+    map
 }
 
 /// Flute with vibrato, C4 to C7.
 pub fn flute_map() -> SampleMap {
-    sustained_map("Woodwinds/Flute/susvib/LDFlute_susvib_", ["C3", "E3", "A3", "C4", "E4", "A4", "C5", "E5", "A5", "C6"], [("_v1_1", 127u8)], 0.03, 0.16)
+    let map = sustained_map("Woodwinds/Flute/susvib/LDFlute_susvib_", ["C3", "E3", "A3", "C4", "E4", "A4", "C5", "E5", "A5", "C6"], [("_v1_1", 127u8)], 0.03, 0.16)
+    map.strokes.push(stroke_set(Stroke.Short, "Woodwinds/Flute/stac/LDFlute_stac_", ["A3", "C4", "E4", "A4", "C5", "E5", "A5"], 3, "rr", "", 0.2))
+    map
 }
 
 /// Clarinet, D3 to D6.
 pub fn clarinet_map() -> SampleMap {
-    sustained_map("Woodwinds/Clarinet/susLong/DCClar_susLong_", ["D2", "F2", "A#2", "D3", "F3", "A#3", "D4", "F4", "A#4", "D5"], [("_v1_rr1_sum", 45u8), ("_v2_rr1_sum", 82u8), ("_v3_rr1_sum", 127u8)], 0.03, 0.14)
+    let map = sustained_map("Woodwinds/Clarinet/susLong/DCClar_susLong_", ["D2", "F2", "A#2", "D3", "F3", "A#3", "D4", "F4", "A#4", "D5"], [("_v1_rr1_sum", 45u8), ("_v2_rr1_sum", 82u8), ("_v3_rr1_sum", 127u8)], 0.03, 0.14)
+    map.strokes.push(stroke_set(Stroke.Short, "Woodwinds/Clarinet/stac/DCClar_stac_", ["D2", "F2", "A#2", "D3", "F3", "A#3", "D4", "F4", "A#4"], 3, "rr", "_sum", 0.2))
+    // Short notes were blown flat, each by its own amount.
+    let flat: [f64; 9] = [0.28f64, 0.18f64, 0.35f64, 0.25f64, 0.28f64, 0.05f64, 0.18f64, 0.17f64, 0.05f64]
+    for i in 0..9 { map.strokes[0].zones[i].tuned = -flat[i] }
+    map
 }
 
 /// Five timpani, best from F2 to A3. Write rolls as repeated thirty-seconds.
@@ -87,4 +141,15 @@ test "orchestra: written pitch finds the recording that sounds it" {
     assert horn.file == "Brass/F Horn/sus/MOHorn_sus_C3_v2_1.wav" && horn.step == 1.0
     let .Some(drum) = timpani_map().uses([Note { midi: 47.0, ..note }], [])[0].clone() else { assert false; return }
     assert drum.file == "Percussion/Timpani/Timpani2_Hit_v3_rr1_Sum.wav" && drum.step > 1.0
+}
+
+test "orchestra: short, plucked and very quick notes use their own recordings; slurs do not" {
+    let long = Note { at_ns: 0, dur_ns: 500_000_000, midi: 69.0, vel: 0.62 }
+    let quick = Note { dur_ns: 100_000_000, ..long }
+    let uses = violins_map().uses([Note { stroke: Stroke.Short, ..long }, Note { stroke: Stroke.Pluck, ..long }, quick, Note { into_next: true, ..quick }], [])
+    let want: [str; 4] = ["Spic/VlnEns_Spic_A3_v2_rr1", "Pizz/VlnEns_Pizz_A3_v2_rr2", "Spic/VlnEns_Spic_A3_v2_rr1", "susVib/VlnEns_susVib_A3_v2"]
+    for i in 0..4 {
+        let .Some(u) = uses[i].clone() else { assert false; return }
+        assert u.file == "Strings/Violin Section/${want[i]}.wav"
+    }
 }

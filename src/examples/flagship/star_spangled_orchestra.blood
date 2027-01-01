@@ -106,7 +106,7 @@ priv struct Band { recorded: bool, hall: f32 }
 priv fn Band.seat(b: Band, mut mix: bloodsound.Mix, name: str, part: bloodsound.Part, move map: bloodsound.SampleMap, gain_db: f32, pan: f32) {
     let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: b.hall, reverb_s: 2.6 }, gain_db, pan, width: 0.8 }
     if b.recorded { mix.play_recorded(name, part.notes.view_of(), move map, [], on) }
-    else { mix.play(name, part.notes.view_of(), bloodsound.Synth { patch: audio.AnalogPatch { amp_attack_ms: 30.0, ..bloodsound.patch_lead() } }, on) }
+    else { mix.play_synth(name, part.notes.view_of(), audio.AnalogPatch { amp_attack_ms: 30.0, ..bloodsound.patch_lead() }, on) }
 }
 
 /// Writes every phrase at its bar, then loosens the players a little.

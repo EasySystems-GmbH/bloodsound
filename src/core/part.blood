@@ -6,12 +6,16 @@
 /// | Token | Meaning |
 /// |---|---|
 /// | `C4:q` | pitch, octave, value. `C4` is middle C; accidentals are `#` and `b`, always written out |
-/// | `w h q e s t` | whole, half, quarter, eighth, sixteenth, thirty-second |
-/// | `q.` `h+e` | dotted; values tied together |
+/// | `w h q e s t x` | whole, half, quarter, eighth, sixteenth, thirty-second, sixty-fourth |
+/// | `q.` `e3` `h+e` | dotted; one of three in the time of two; values tied together |
+/// | `C4:h~` | tied to the same pitch in the next note, also across a bar line |
 /// | `[C4 E4 G4]:h` | chord |
 /// | `r:q` | rest |
 /// | `C4:q>` `C4:q'` `C4:q_` | accent, staccato, tenuto |
 /// | `pp p mp mf f ff` | dynamic, until the next one |
+/// | `<` `>` | grow or fade from here to the next dynamic, also within a long note |
+/// | `(` `)` | slur: the notes between are joined without new attacks |
+/// | `pizz` `arco` | pluck the strings; bow them again |
 /// | `*` | pedal change: damp everything, press again |
 /// | `\|` | bar line; the bar before it must be exactly full |
 namespace bloodsound
@@ -66,8 +70,8 @@ priv fn parse_beats(text: str) -> Option<f64> {
         if piece.is_empty() { return .None }
         let b = piece.byte(0)
         let v: f64 = if b == 'w' { 4.0 } else if b == 'h' { 2.0 } else if b == 'q' { 1.0 } else if b == 'e' { 0.5 }
-            else if b == 's' { 0.25 } else if b == 't' { 0.125 } else { return .None }
-        if piece.len() == 2 && piece.byte(1) == '.' { v *= 1.5 } else if piece.len() != 1 { return .None }
+            else if b == 's' { 0.25 } else if b == 't' { 0.125 } else if b == 'x' { 0.0625 } else { return .None }
+        if piece.len() == 2 && piece.byte(1) == '.' { v *= 1.5 } else if piece.len() == 2 && piece.byte(1) == '3' { v *= 2.0 / 3.0 } else if piece.len() != 1 { return .None }
         total += v
     }
     .Some(total)
@@ -114,6 +118,27 @@ priv fn pitch_names(head: str) -> Vec<str> {
     out
 }
 
+/// Joins the note at `i` to the one at `before`. A repeated pitch keeps its own attack.
+priv fn Part.join(mut p: Part, before: u64, i: u64) {
+    if p.notes[before].midi == p.notes[i].midi { return }
+    p.notes[before].into_next = true
+    p.notes[before].dur_ns = p.notes[i].at_ns - std.num.min(p.notes[before].at_ns, p.notes[i].at_ns)
+    p.notes[i].from_midi = .Some(p.notes[before].midi)
+}
+
+/// Lets the velocities from note `first` on run from `from_vel` to `to_vel` between two instants.
+priv fn Part.hairpin(mut p: Part, first: u64, from_ns: u64, to_ns: u64, from_vel: f32, to_vel: f32) {
+    let span = std.num.max(to_ns - std.num.min(from_ns, to_ns), 1).to_f64()
+    for i in first..p.notes.len() {
+        let n = p.notes[i]
+        let accent = n.vel / from_vel
+        let start = std.num.clamp((n.at_ns.to_f64() - from_ns.to_f64()) / span, 0.0, 1.0).to_f32()
+        let end = std.num.clamp(((n.at_ns + n.dur_ns).to_f64() - from_ns.to_f64()) / span, 0.0, 1.0).to_f32()
+        p.notes[i].vel = std.num.min((from_vel + (to_vel - from_vel) * start) * accent, 1.0)
+        p.notes[i].swell = (to_vel - from_vel) * (end - start)
+    }
+}
+
 /// Writes `text` from the start of `bar` (`0` is the pickup). Fails on an unknown token, a bar that is
 /// not exactly full, or music past the end of the form.
 pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } {
@@ -121,6 +146,14 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
     let at_bar = bar
     let beat: f64 = 0.0
     let vel: f32 = 0.62
+    let plucked = false
+    // An open slur, and the notes its next note continues.
+    let slurring = false
+    let slur_from: Vec<u64> = []
+    // Notes waiting for the rest of their length.
+    let ties: Vec<u64> = []
+    // An open hairpin: first note, instant, grows.
+    let pin: Option<(u64, u64, bool)> = .None
     for token in tokens(text) {
         let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
         if token == "|" {
@@ -132,18 +165,42 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
             continue
         }
         if token == "*" { p.pedal_ns.push(form.at_ns(at_bar, beat + 1.0)); continue }
-        if dynamic_vel(token) is .Some(v) { vel = v; continue }
+        if dynamic_vel(token) is .Some(v) {
+            if pin is .Some(open) {
+                let (first, from_ns, grows) = open
+                if grows != (v > vel) { fail bad_token(token, at_bar, "the hairpin points the other way") }
+                p.hairpin(first, from_ns, form.at_ns(at_bar, beat + 1.0), vel, v)
+                pin = .None
+            }
+            vel = v
+            continue
+        }
+        if token == "<" || token == ">" {
+            if pin.is_some() { fail bad_token(token, at_bar, "close the open hairpin with a dynamic first") }
+            pin = .Some((p.notes.len(), form.at_ns(at_bar, beat + 1.0), token == "<"))
+            continue
+        }
+        if token == "(" || token == ")" {
+            if slurring == (token == "(") { fail bad_token(token, at_bar, "slurs cannot nest, and each ( needs its )") }
+            slurring = token == "("
+            slur_from.clear()
+            continue
+        }
+        if token == "pizz" || token == "arco" { plucked = token == "pizz"; continue }
         let colon = token.find(":") ?? 0
-        if colon == 0 { fail bad_token(token, at_bar, "expected PITCH:VALUE, r:VALUE, a dynamic, * or |") }
+        if colon == 0 { fail bad_token(token, at_bar, "expected PITCH:VALUE, r:VALUE, a dynamic, < > ( ) pizz arco * or |") }
         let head = token[0..colon].clone()
         let value = token[colon + 1..token.len()].clone()
         let gate = p.gate
         let hit = vel
+        let stroke = if plucked { Stroke.Pluck } else if value.ends_with("'") { Stroke.Short } else { Stroke.Open }
+        let tied = value.ends_with("~")
+        if tied { gate = 1.0 }
         if value.ends_with(">") { hit = std.num.min(vel * 1.22, 1.0) } else if value.ends_with("'") { gate = 0.45 }
         else if value.ends_with("_") { gate = 1.0 }
-        if value.ends_with(">") || value.ends_with("'") || value.ends_with("_") { value = value[0..value.len() - 1].clone() }
+        if value.ends_with(">") || value.ends_with("'") || value.ends_with("_") || tied { value = value[0..value.len() - 1].clone() }
         let .Some(beats) = parse_beats(value) else {
-            fail bad_token(token, at_bar, "unknown note value; use w h q e s t, a dot, or + to tie")
+            fail bad_token(token, at_bar, "unknown note value; use w h q e s t x, a dot, 3 for triplets, or + to tie")
         }
         if beat + beats > full + BEAT_EPS {
             fail bad_token(token, at_bar, "runs past the bar line: ${beat + beats} of $full beats")
@@ -153,17 +210,36 @@ pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } 
             let names = pitch_names(head)
             let from = form.at_ns(at_bar, beat + 1.0)
             let until = form.at_ns(at_bar, beat + 1.0 + beats)
+            let waiting = std.mem.take(mut ties)
+            let fresh: Vec<u64> = []
             for name in names {
                 if name.is_empty() { continue }
                 let .Some(midi) = parse_pitch(name) else { fail bad_token(token, at_bar, "'$name' is not a note name such as C4, F#3 or Bb5") }
-                p.notes.push(Note { at_ns: from, dur_ns: ((until - from).to_f64() * gate).to_u64(), midi: midi.to_f32(), vel: hit })
+                let sounding = ((until - from).to_f64() * gate).to_u64()
+                let held = for i in waiting { if p.notes[i].midi == midi.to_f32() { break Option.Some(i) } } else { Option.None }
+                let at = held ?? p.notes.len()
+                if held.is_some() { p.notes[at].dur_ns = from + sounding - p.notes[at].at_ns } else {
+                    p.notes.push(Note { at_ns: from, dur_ns: sounding, midi: midi.to_f32(), vel: hit, stroke })
+                    fresh.push(at)
+                }
+                if tied { ties.push(at) }
             }
-        }
+            for i in waiting {
+                if p.notes[i].at_ns + p.notes[i].dur_ns <= from { fail bad_token(token, at_bar, "the tie before it needs the same pitch here") }
+            }
+            if fresh.len() > 0 {
+                if slurring { for i in 0..std.num.min(slur_from.len(), fresh.len()) { p.join(slur_from[i], fresh[i]) } }
+                slur_from = fresh.clone()
+            }
+        } else if ties.len() > 0 { fail bad_token(token, at_bar, "a tie cannot end in a rest") }
         beat += beats
     }
     let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
     if beat > 0.0 && (beat - full).abs() > BEAT_EPS {
         fail err(ErrorKind.Music, "bar $at_bar holds $beat beats, expected $full; fill it with rests")
+    }
+    if slurring || pin.is_some() || ties.len() > 0 {
+        fail err(ErrorKind.Music, "bar $at_bar: the music ends inside a ${if slurring { "slur; add )" } else if ties.len() > 0 { "tie" } else { "hairpin; add a dynamic" }}")
     }
 }
 
@@ -182,7 +258,10 @@ pub fn Part.humanize(mut p: Part, ms: f32, spread: f32, seed: u64) {
 
 /// Transposes every note.
 pub fn Part.transpose(mut p: Part, semitones: f32) {
-    for i in 0..p.notes.len() { p.notes[i].midi += semitones }
+    for i in 0..p.notes.len() {
+        p.notes[i].midi += semitones
+        if p.notes[i].from_midi is .Some(m) { p.notes[i].from_midi = .Some(m + semitones) }
+    }
 }
 
 test "part: pitch names" {
@@ -225,4 +304,32 @@ test "part: the pickup bar is bar 0" {
     p.write(f, 0, "C4:e. C4:s | D4:h.")?
     assert p.notes[1].at_ns == 750_000_000u64
     assert p.notes[2].at_ns == 1_000_000_000u64
+}
+
+test "part: ties cross the bar line and triplets fill a beat" {
+    let f = Form.meter(60.0, 2u32)
+    let _ = f.push("A", 2u32)
+    let p = Part.new()
+    p.gate = 1.0
+    p.write(f, 1, "C4:e3 D4:e3 E4:e3 [C4 G4]:q~ | [C4 G4]:h")?
+    assert p.notes.len() == 5
+    assert p.notes[1].at_ns == 333_333_333u64
+    assert p.notes[4].at_ns == 1_000_000_000u64 && p.notes[4].dur_ns == 3_000_000_000u64
+    assert (try p.write(f, 1, "C4:h~ | D4:h")) is .Err(_)
+    assert (try p.write(f, 1, "C4:h~ | r:h")) is .Err(_)
+    assert (try p.write(f, 1, "C4:h~")) is .Err(_)
+}
+
+test "part: slurs join, hairpins grow and plucks last until arco" {
+    let f = Form.meter(60.0, 4u32)
+    let _ = f.push("A", 3u32)
+    let p = Part.new()
+    p.write(f, 1, "( C4:q D4:q D4:q ) E4:q | p < C4:h D4:h | f pizz C4:h arco D4:h'")?
+    assert p.notes[1].from_midi == .Some(60.0f32) && p.notes[0].into_next && p.notes[0].dur_ns == 1_000_000_000u64
+    assert p.notes[2].from_midi is .None && p.notes[3].from_midi is .None
+    assert (p.notes[4].vel - 0.38).abs() < 0.001 && (p.notes[5].vel - 0.58).abs() < 0.001
+    assert p.notes[4].swell > 0.18
+    assert p.notes[6].stroke == Stroke.Pluck && p.notes[7].stroke == Stroke.Short
+    assert (try p.write(f, 1, "f < C4:w | p D4:w")) is .Err(_)
+    assert (try p.write(f, 1, "( C4:w")) is .Err(_)
 }

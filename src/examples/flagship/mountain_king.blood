@@ -69,37 +69,37 @@ impl bloodsound.Composer for Hall {
             ] }
             Player { name: "pizz rear left", angle: -110.0, pan: -0.5, gain_db: 5.0, lfe: 0.0, music: [(5u32, "p ${up(t, 1u8)}"), (13u32, "mp ${up(t, 1u8)}")] }
             Player { name: "pizz rear right", angle: 110.0, pan: 0.5, gain_db: 5.0, lfe: 0.0, music: [(9u32, "p ${up(a, 1u8)}"), (13u32, "mp ${up(t, 1u8)}")] }
-            Player { name: "violins", angle: -35.0, pan: -0.6, gain_db: 7.0, lfe: 0.0, music: [
+            Player { name: "violins", angle: -35.0, pan: -0.6, gain_db: 3.5, lfe: 0.0, music: [
                 (17u32, "mf ${up(t, 2u8)}"), (29u32, "mf ${up(t, 3u8)}"), (33u32, "f ${up(t, 3u8)}"), (37u32, "f ${up(t, 3u8)}"), (41u32, "f ${up(a, 3u8)}"), (45u32, "ff ${up(t, 3u8)}")
                 (49u32, "ff B4:e' C#5:e' D5:e' E5:e' F#5:e' D5:e' F#5:q' | r:w | B4:e' C#5:e' D5:e' E5:e' F#5:e' D5:e' F#5:q' | r:w"), (57u32, "ff [A#4 C#5 F#5]:w | [B4 D5 B5]:h r:h")
             ] }
-            Player { name: "clarinet", angle: 110.0, pan: 0.45, gain_db: 5.5, lfe: 0.0, music: [
+            Player { name: "clarinet", angle: 110.0, pan: 0.45, gain_db: 3.0, lfe: 0.0, music: [
                 (21u32, "mf ${up(t, 2u8)}"), (33u32, "f ${up(t, 2u8)}"), (37u32, "f ${up(t, 2u8)}"), (41u32, "f ${up(a, 2u8)}"), (45u32, "ff ${up(t, 3u8)}"), (57u32, "ff C#5:w | D5:h r:h")
             ] }
-            Player { name: "flute", angle: 35.0, pan: 0.6, gain_db: 5.0, lfe: 0.0, music: [
+            Player { name: "flute", angle: 35.0, pan: 0.6, gain_db: 2.5, lfe: 0.0, music: [
                 (25u32, "mf ${up(a, 3u8)}"), (33u32, "f ${up(t, 4u8)}"), (37u32, "f ${up(t, 4u8)}"), (41u32, "f ${up(a, 3u8)}"), (45u32, "ff ${up(t, 4u8)}"), (57u32, "ff F#6:w | F#6:h r:h")
             ] }
-            Player { name: "violas", angle: -110.0, pan: -0.45, gain_db: 3.0, lfe: 0.0, music: [
+            Player { name: "violas", angle: -110.0, pan: -0.45, gain_db: 2.0, lfe: 0.0, music: [
                 (25u32, "mf ${up(a, 1u8)}"), (33u32, "f $CHORD_THEME"), (37u32, "f ${up(t, 2u8)}"), (41u32, "f $CHORD_ANSWER"), (45u32, "ff ${up(t, 2u8)}"), (57u32, "ff [F#3 C#4]:w | [F#3 D4]:h r:h")
             ] }
-            Player { name: "cellos", angle: 70.0, pan: 0.35, gain_db: 4.0, lfe: 0.0, music: [
+            Player { name: "cellos", angle: 70.0, pan: 0.35, gain_db: 3.0, lfe: 0.0, music: [
                 (17u32, "p $CHORD_THEME"), (21u32, CHORD_THEME.clone()), (25u32, "mp $CHORD_ANSWER"), (29u32, "mf ${up(t, 1u8)}"), (33u32, "f $CHORD_THEME"), (37u32, "f $CHORD_THEME")
                 (41u32, "f $CHORD_ANSWER"), (45u32, "ff ${up(t, 1u8)}"), (57u32, "ff [F#2 C#3]:w | [B2 F#3]:h r:h")
             ] }
             // From here on the theme changes sides with every bar, and the last chords go round the room.
-            Player { name: "trumpet", angle: -30.0, pan: -0.5, gain_db: 3.0, lfe: 0.0, music: [
+            Player { name: "trumpet", angle: -30.0, pan: -0.5, gain_db: 1.0, lfe: 0.0, music: [
                 (37u32, "f ${every_other(up(t, 2u8), 0)}"), (41u32, "f ${every_other(up(a, 2u8), 0)}"), (45u32, "ff ${up(t, 2u8)}")
                 (50u32, "ff $bm:q' r:h."), (52u32, "ff $bm:q' r:h."), (53u32, "ff $bm:q' r:h. | $bm:e' r:q. $bm:e' r:q. | $bm:q' r:h."), (57u32, "ff [A#3 C#4 F#4]:w | [B3 D4 B4]:h r:h")
             ] }
-            Player { name: "trombones", angle: 30.0, pan: 0.5, gain_db: 3.0, lfe: 0.5, music: [
+            Player { name: "trombones", angle: 30.0, pan: 0.5, gain_db: 1.0, lfe: 0.5, music: [
                 (37u32, "f ${every_other(up(t, 1u8), 1)}"), (41u32, "f ${every_other(up(a, 1u8), 1)}"), (45u32, "ff ${up(t, 1u8)}")
                 (53u32, "ff r:q [B2 F#3]:q' r:h | r:e [B2 F#3]:e' r:q r:e [B2 F#3]:e' r:q | [B2 F#3]:q' r:h."), (57u32, "ff [F#2 C#3 A#3]:w | [B2 F#3 B3]:h r:h")
             ] }
-            Player { name: "horn rear right", angle: 110.0, pan: 0.4, gain_db: 3.0, lfe: 0.0, music: [
+            Player { name: "horn rear right", angle: 110.0, pan: 0.4, gain_db: 2.0, lfe: 0.0, music: [
                 (33u32, "f ${every_other(up(t, 1u8), 1)}"), (45u32, "ff $CHORD_THEME"), (50u32, "ff r:h $bm:q' r:q"), (52u32, "ff r:h $bm:q' r:q")
                 (53u32, "ff r:h $bm:q' r:q | r:q $bm:e' r:q. $bm:e' r:e | $bm:q' r:h."), (57u32, "ff [A#3 C#4]:w | [B3 D4]:h r:h")
             ] }
-            Player { name: "horn rear left", angle: -110.0, pan: -0.4, gain_db: 3.0, lfe: 0.0, music: [
+            Player { name: "horn rear left", angle: -110.0, pan: -0.4, gain_db: 1.0, lfe: 0.0, music: [
                 (33u32, "f ${every_other(up(t, 1u8), 0)}"), (45u32, "ff $CHORD_THEME"), (53u32, "ff r:h. $bm:q' | r:q. $bm:e' r:q. $bm:e' | $bm:q' r:h."), (57u32, "ff [F#3 C#4]:w | [F#3 B3]:h r:h")
             ] }
             Player { name: "timpani", angle: 180.0, pan: 0.0, gain_db: 8.0, lfe: 2.0, music: [
@@ -121,7 +121,7 @@ impl bloodsound.Composer for Hall {
             part.humanize(5.0, 0.02, seed)
             let on = bloodsound.BusOptions { fx, gain_db: p.gain_db, pan: p.pan, place: .Some(bloodsound.Place { angle: p.angle, spread: 10.0, lfe: p.lfe }) }
             if c.sound == "recorded" { mix.play_recorded(p.name, part.notes.view_of(), recordings(p.name), [], on) }
-            else { mix.play(p.name, part.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pluck() }, on) }
+            else { mix.play_synth(p.name, part.notes.view_of(), bloodsound.patch_pluck(), on) }
         }
         let crash = bloodsound.Part.new()
         for bar in [33u32, 41u32, 45u32, 50u32, 52u32, 55u32, 57u32, 58u32] { crash.drum(form, bloodsound.BarSpan { first: bar, last: bar }, bloodsound.Drum.Crash, "x...............")? }
@@ -132,7 +132,7 @@ impl bloodsound.Composer for Hall {
     }
 }
 
-/// The recordings a player uses, shortened for quick, detached notes.
+/// The recordings a player uses. Notes marked short get real short strokes; the rest speak and stop fast.
 priv fn recordings(name: str) -> bloodsound.SampleMap {
     if name.starts_with("pizz") { return bloodsound.double_bass_map() }
     if name == "timpani" { return bloodsound.timpani_map() }

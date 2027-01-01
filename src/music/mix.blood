@@ -24,6 +24,8 @@ pub struct Bus {
     pub audio: audio.Buffer
     pub pan: f32 = 0.0
     pub place: Option<Place> = .None
+    /// Way around the listener, in time order. Empty for a bus that stays where it is.
+    pub path: Vec<Waypoint> = []
     /// Share sent to the room behind the listener in 5.1.
     pub ambience: f32 = 0.0
     /// What was played, when the bus came from notes. Feeds `--notes` and the piano roll.
@@ -32,9 +34,17 @@ pub struct Bus {
     pub struck: bool = false
     /// Set while the bus waits for the host to load its recordings.
     pub recording: Option<Recording> = .None
+    /// Set while the bus waits for the host to compute its synthesizer.
+    pub synth: Option<SynthOrder> = .None
 }
 
-/// What a recorded bus needs from the host.
+/// A synthesizer the host computes together with others.
+pub struct SynthOrder {
+    pub patch: audio.AnalogPatch
+    pub options: BusOptions
+}
+
+/// What the host needs to load a recorded instrument.
 pub struct Recording {
     pub map: SampleMap
     pub pedal_ns: Vec<u64>
@@ -101,19 +111,44 @@ pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOpt
 }
 
 /// Orders a recorded instrument as one bus. The piece stays a pure value: the host loads the
-/// recordings afterwards and calls `perform_recording`.
+/// recordings afterwards and calls `rehearse`, `polish` and `seat`.
 pub fn Mix.play_recorded(mut m: Mix, name: str, notes: [Note], move map: SampleMap, pedal_ns: [u64], options: BusOptions) {
     let struck = map.one_shot
     let wanted = Recording { map: move map, pedal_ns: pedal_ns.to_vec(), options }
     m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), struck, pan: options.pan, place: options.place, ambience: options.fx.reverb_mix, recording: .Some(move wanted) })
 }
 
-/// Fills the ordered bus at `index` from its loaded recordings.
-pub fn Mix.perform_recording(mut m: Mix, index: u64, sampler: Sampler, options: BusOptions) {
-    let raw = sampler.play(m.buses[index].notes.view_of(), m.render_ns(), index + 1)
-    let done = m.processed(move raw, options)
-    m.buses[index].audio = move done
+/// Orders a synthesizer as one bus. It sounds exactly like `play` with a `Synth`, but the host computes
+/// all ordered buses at the same time, which a piece with many parts needs.
+pub fn Mix.play_synth(mut m: Mix, name: str, notes: [Note], patch: audio.AnalogPatch, options: BusOptions) {
+    m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), pan: options.pan, place: options.place, ambience: options.fx.reverb_mix, synth: .Some(SynthOrder { patch: patch.clone(), options }) })
+}
+
+/// Computes the ordered synthesizer at `index` with its effects. Changes nothing.
+pub fn Mix.compute(m: Mix, index: u64) -> audio.Buffer {
+    let .Some(order) = m.buses[index].synth.clone() else { return audio.Buffer.silent(audio.SR, 0) }
+    let raw = Synth { patch: order.patch.clone() }.play(m.buses[index].notes.view_of(), m.render_ns(), index + 1)
+    m.processed(move raw, order.options)
+}
+
+/// Plays one share of the ordered bus at `index`, without effects. Changes nothing.
+pub fn Mix.rehearse(m: Mix, index: u64, sampler: Sampler, share: u64, shares: u64) -> audio.Buffer {
+    sampler.play_share(m.buses[index].notes.view_of(), m.render_ns(), share, shares)
+}
+
+/// Adds the shares of the bus at `index` and applies its effects. Changes nothing.
+pub fn Mix.polish(m: Mix, index: u64, shares: [audio.Buffer]) -> audio.Buffer {
+    let raw = shares[0].clone()
+    for s in 1..shares.len { for i in 0..raw.samples.len() { raw.samples[i] += shares[s].samples[i] } }
+    let options = if m.buses[index].recording is .Some(r) { r.options } else { BusOptions {} }
+    m.processed(move raw, options)
+}
+
+/// Puts a polished bus into the mix.
+pub fn Mix.seat(mut m: Mix, index: u64, move played: audio.Buffer) {
+    m.buses[index].audio = move played
     m.buses[index].recording = .None
+    m.buses[index].synth = .None
 }
 
 /// Fits a source to the render length and applies the bus options.
@@ -176,6 +211,17 @@ pub fn Mix.select(mut m: Mix, names: [str], only: bool) fails { Error } {
     }
 }
 
+/// Moves the named bus along `path`, in 5.1 around the listener and in stereo from side to side.
+pub fn Mix.travel(mut m: Mix, name: str, move path: Vec<Waypoint>) fails { Error } {
+    for i in 1..std.num.max(path.len(), 1) {
+        if path[i].at_ns <= path[i - 1].at_ns { fail err(ErrorKind.Music, "the path of '$name' must move forward in time") }
+    }
+    for i in 0..m.buses.len() {
+        if m.buses[i].name == name { m.buses[i].path = move path; return }
+    }
+    fail err(ErrorKind.Music, "no bus '$name' to move; insert it first")
+}
+
 /// Sums the buses, folding the loop tail onto the head. Unmastered.
 pub fn Mix.sum(m: Mix) -> audio.Buffer {
     let frames = audio.ns_to_frame(m.dur_ns, audio.SR)
@@ -184,6 +230,7 @@ pub fn Mix.sum(m: Mix) -> audio.Buffer {
     for b in m.buses {
         let (gl, gr) = pan_gains(b.pan)
         for i in 0..b.audio.frames() {
+            if b.path.len() > 0 && i % PATH_HOP == 0 { let g = b.path_gains(i); gl = g.0; gr = g.1 }
             let d = (i % frames) * 2
             out.samples[d] += b.audio.samples[i * 2] * gl
             out.samples[d + 1] += b.audio.samples[i * 2 + 1] * gr
@@ -203,6 +250,7 @@ pub fn Bus.heard(b: Bus) -> audio.Buffer {
     let (gl, gr) = pan_gains(b.pan)
     let out = b.audio.clone()
     for i in 0..out.frames() {
+        if b.path.len() > 0 && i % PATH_HOP == 0 { let g = b.path_gains(i); gl = g.0; gr = g.1 }
         out.samples[i * 2] *= gl
         out.samples[i * 2 + 1] *= gr
     }

@@ -1,0 +1,143 @@
+/// Harp and church organ (VSCO 2 Community Edition), electric guitar, bass guitar and choir
+/// (Karoryfer Samples). All CC0.
+namespace bloodsound
+
+priv const KEYS_BY_NAME: [str; 12] = ["c", "db", "d", "eb", "e", "f", "gb", "g", "ab", "a", "bb", "b"]
+
+/// Concert harp, E1 to F7. Notes ring on; write the length after which the hand damps them.
+pub fn harp_map() -> SampleMap {
+    let names: [str; 22] = [
+        "E1_f", "B1_mf", "D2_mf", "F2_mf", "A2_mf", "C3_mf", "E3_mf", "G3_mf", "B3_mf", "D4_mf", "F4_mf", "A4_mf"
+        "C5_mf", "E5_mf", "G5_mf", "B5_mf", "D6_mf", "F6_mf", "A6_mf", "B6_mf", "D7_f", "F7_f"
+    ]
+    let roots: Vec<u8> = []
+    let all: Vec<Vec<SampleLayer>> = []
+    for n in names {
+        roots.push(parse_pitch(n[0..2]) ?? 60u8)
+        // The harp was tuned a little flat.
+        all.push([SampleLayer { vel_hi: 127u8, takes: ["Strings/Harp/KSHarp_$n.wav"], shifts: [-0.09f64] }])
+    }
+    SampleMap { pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), evened: true, release_s: 1.6 }
+}
+
+/// Church organ manual, C2 to C7. Velocities up to mf play quiet stops, louder ones the full organ.
+pub fn organ_map() -> SampleMap { organ_zones("Man3Quiet", 122, "Man3Open", 21) }
+
+/// Organ pedals, C2 to F#4 as written; the pipes sound an octave lower.
+pub fn organ_pedal_map() -> SampleMap { organ_zones("PedalQuiet", 64, "Pedal", 11) }
+
+priv fn organ_zones(quiet: str, first: u64, loud: str, count: u64) -> SampleMap {
+    let roots: Vec<u8> = []
+    let all: Vec<Vec<SampleLayer>> = []
+    for k in 0..count {
+        roots.push((36 + k * 3).to_u8())
+        let q = first + k * 3
+        let l = 1 + k * 3
+        all.push([
+            SampleLayer { vel_hi: 84u8, takes: ["Keys/Organ/Quiet/NT5_${quiet}_${if q < 100 { "0" } else { "" }}${q}_rr1.wav"] }
+            SampleLayer { vel_hi: 127u8, takes: ["Keys/Organ/Loud/Rode_${loud}_${if l < 10 { "0" } else { "" }}$l.wav"] }
+        ])
+    }
+    SampleMap { pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), sustained: true, attack_s: 0.05, release_s: 0.7 }
+}
+
+/// Minor thirds from Db2 up, four loudnesses, `turns` takes each. `below` lowers the named octave.
+priv fn string_zones(folder: str, marks: [str; 4], turns: u64, count: u64, below: u8) -> Vec<SampleZone> {
+    let roots: Vec<u8> = []
+    let all: Vec<Vec<SampleLayer>> = []
+    for k in 0..count {
+        // Db2, then E2 Gb2 A2 C3 Eb3 and on: the open low string breaks the pattern.
+        let named = if k == 0 { 37 } else if k == 1 { 40 } else { 42 + (k - 2) * 3 }
+        roots.push(named.to_u8() - below)
+        let layers: Vec<SampleLayer> = []
+        for v in 0..4 {
+            let takes: Vec<str> = []
+            for t in 0..turns { takes.push("$folder/${KEYS_BY_NAME[named % 12]}${named / 12 - 1}_${marks[v]}_rr${t + 1}.wav") }
+            layers.push(SampleLayer { vel_hi: [45u8, 70u8, 98u8, 127u8][v], takes })
+        }
+        all.push(layers)
+    }
+    spread_zones(roots.view_of(), all.view_of())
+}
+
+/// Electric guitar with flatwound strings, straight from the pickups, C#2 to D6. Add `Fx.drive` and a
+/// `low_pass_hz` near 4500 for an amplifier.
+pub fn electric_guitar_map() -> SampleMap {
+    SampleMap { pack: "guitar", zones: string_zones("notes", ["p", "mp", "mf", "f"], 3, 17, 0u8), evened: true, release_s: 0.12 }
+}
+
+/// Jazz bass guitar with roundwound strings, C#1 to D#4.
+pub fn bass_guitar_map() -> SampleMap {
+    let zones = string_zones("sustain", ["pp", "p", "f", "ff"], 4, 14, 12u8)
+    // Struck hard, the two lowest strings start sharp.
+    zones[0].layers[3].shifts = Vec.filled(4, 0.30)
+    zones[1].layers[3].shifts = Vec.filled(4, 0.22)
+    zones[1].tuned = 0.18
+    SampleMap { pack: "bassguitar", zones: move zones, evened: true, release_s: 0.10 }
+}
+
+/// Men's choir on "ah", best from D2 to E4: one recorded singer. Give it `ensemble` notes, and each
+/// voice sings its own recording.
+pub fn mens_choir_map() -> SampleMap {
+    // Where each recording really sounds; the singer drifts up to half a semitone. Ab is left out
+    // because it slides into its note, so G stands in.
+    let sung: [(str, f64); 21] = [
+        ("d3", 38.02), ("eb3", 39.10), ("e3", 39.94), ("f3", 41.00), ("gb3", 42.05), ("g3", 42.93), ("g3", 42.93)
+        ("a3", 44.68), ("bb3", 45.61), ("b3", 46.60), ("c4", 47.79), ("db4", 48.68), ("d4", 49.66), ("eb4", 50.60)
+        ("e4", 51.40), ("f4", 52.66), ("gb4", 53.53), ("g4", 54.71), ("ab4", 55.81), ("a4", 56.57), ("bb4", 57.50)
+    ]
+    let zones: Vec<SampleZone> = []
+    for key in 36..67 {
+        let near = std.num.clamp(key, 39, 57) - 38
+        let takes: Vec<str> = []
+        let shifts: Vec<f64> = []
+        for i in [near, near - 1, near + 1] {
+            let (name, at) = sung[i]
+            takes.push("Samples/vowel_sustain/a/vowel_a_$name.wav")
+            shifts.push(at - key.to_f64())
+        }
+        let k = key.to_u8()
+        zones.push(SampleZone { key_lo: if key == 36 { 0u8 } else { k }, key_hi: if key == 66 { 127u8 } else { k }, root: k, layers: [SampleLayer { vel_hi: 127u8, takes, shifts }] })
+    }
+    SampleMap { pack: "voice", zones, sustained: true, attack_s: 0.12, release_s: 0.35 }
+}
+
+/// Every note sung or bowed by `voices` players who are never quite together or quite in tune.
+pub fn ensemble(notes: [Note], voices: u64, seed: u64) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let rng = seed | 1
+    let cents: Vec<f32> = []
+    for v in 0..voices { let _ = v; cents.push(audio.rng_bipolar(mut rng) * 0.09) }
+    let less = 10.0 * std.f32.log10(std.num.max(voices, 1).to_f32()) / 22.0
+    for n in notes {
+        for v in 0..voices {
+            let late = ((audio.rng_bipolar(mut rng) + 1.0) * 16.0).to_f64() * 1.0e6
+            let drift = audio.rng_bipolar(mut rng) * 0.03
+            out.push(Note { at_ns: n.at_ns + late.to_u64(), midi: n.midi + cents[v] + drift, vel: std.num.max(n.vel - less, 0.02), ..n })
+        }
+    }
+    out
+}
+
+test "instruments: names, octaves and the organ's two loudnesses resolve" {
+    let note = Note { at_ns: 0, dur_ns: 500_000_000, midi: 45.0, vel: 0.62 }
+    let .Some(g) = electric_guitar_map().uses([note], [])[0].clone() else { assert false; return }
+    assert g.file == "notes/a2_mf_rr1.wav" && g.step == 1.0
+    let .Some(b) = bass_guitar_map().uses([note], [])[0].clone() else { assert false; return }
+    assert b.file == "sustain/a3_f_rr1.wav" && b.step == 1.0
+    let .Some(low) = organ_map().uses([note], [])[0].clone() else { assert false; return }
+    assert low.file == "Keys/Organ/Quiet/NT5_Man3Quiet_131_rr1.wav"
+    let .Some(full) = organ_pedal_map().uses([Note { vel: 0.9, ..note }], [])[0].clone() else { assert false; return }
+    assert full.file == "Keys/Organ/Loud/Rode_Pedal_10.wav"
+    let .Some(harp) = harp_map().uses([note], [])[0].clone() else { assert false; return }
+    assert harp.file == "Strings/Harp/KSHarp_A2_mf.wav" && harp.step > 1.0 && harp.step < 1.01
+}
+
+test "instruments: an ensemble sings different recordings of one key" {
+    let crowd = ensemble([Note { at_ns: 0, dur_ns: 2_000_000_000, midi: 48.0, vel: 0.62 }], 6, 3)
+    assert crowd.len() == 6
+    let uses = mens_choir_map().uses(crowd.view_of(), [])
+    let .Some(a) = uses[0].clone() else { assert false; return }
+    let .Some(b) = uses[1].clone() else { assert false; return }
+    assert a.file != b.file && (a.step - 1.0).abs() < 0.03
+}

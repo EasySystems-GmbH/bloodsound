@@ -18,7 +18,7 @@ This downloads the Blood release pinned in `scripts/BLOOD_SHA`, checks its SHA-2
 ./scripts/bloodsound samples                # list packs and sizes
 ./scripts/bloodsound samples salamander     # grand piano, 715 MB
 ./scripts/bloodsound samples orchestra      # strings, brass, woodwinds and timpani, 410 MB
-./scripts/bloodsound samples all            # everything, about 1.4 GB
+./scripts/bloodsound samples all            # everything, about 2.1 GB
 ```
 
 Each pack is a pinned Git commit, so Git checks every file. They go to `assets/instruments/`, which Git ignores; delete a folder there to free the space. Installing needs up to twice the size of a pack for a moment. Licenses are in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
@@ -28,6 +28,7 @@ Pieces that use recordings exit with code 3 when a pack is missing. `check` then
 ## Optional tools
 
 
+- `unzip` opens `.mxl` scores for `import`.
 - `ffmpeg` writes `.mp3`, `.m4a` and `.flac`. WAV needs nothing.
 - `afplay` (part of macOS) or `ffplay` plays a piece with `./scripts/bloodsound play`.
 

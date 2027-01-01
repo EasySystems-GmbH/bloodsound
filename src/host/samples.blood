@@ -2,12 +2,40 @@
 /// and only as much of each as its longest note needs.
 namespace bloodsound
 
-/// Loads and plays every recorded bus a piece ordered.
-pub fn perform_recordings(mut m: Mix) needs { std.sys.Fs, std.sys.Env } fails { Error } {
-    for i in 0..m.buses.len() {
-        let .Some(wanted) = m.buses[i].recording.clone() else { continue }
-        let sampler = load_sampler(wanted.map.clone(), m.buses[i].notes.view_of(), wanted.pedal_ns.view_of())?
-        m.perform_recording(i, sampler, wanted.options)
+/// Buses held in memory at once, and how many threads play them.
+priv const PLAYERS: u64 = 4
+priv const THREADS: u64 = 6
+
+/// Computes every synthesizer and plays every recorded bus a piece ordered, a few at a time. Each bus depends only on its
+/// own notes and recordings, so the order they finish in cannot change the sound.
+pub fn perform_orders(mut m: Mix) needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { Error } {
+    let synths: Vec<u64> = []
+    for i in 0..m.buses.len() { if m.buses[i].synth.is_some() { synths.push(i) } }
+    let computed: Vec<audio.Buffer> = std.tasks.for_n_bounded(synths.len(), THREADS) { k => m.compute(synths[k]) }
+    let s: u64 = 0
+    for buf in move computed { m.seat(synths[s], move buf); s += 1 }
+    let waiting: Vec<u64> = []
+    for i in 0..m.buses.len() { if m.buses[i].recording.is_some() { waiting.push(i) } }
+    let done: u64 = 0
+    while done < waiting.len() {
+        let now = waiting.slice(done, std.num.min(done + PLAYERS, waiting.len()))
+        let samplers: Vec<Sampler> = []
+        for i in now {
+            let .Some(wanted) = m.buses[i].recording.clone() else { continue }
+            samplers.push(load_sampler(wanted.map.clone(), m.buses[i].notes.view_of(), wanted.pedal_ns.view_of())?)
+        }
+        let jobs: Vec<(u64, u64, u64)> = []
+        let starts: Vec<u64> = [0]
+        for k in 0..now.len() {
+            let shares = samplers[k].shares(m.buses[now[k]].notes.view_of())
+            for s in 0..shares { jobs.push((k, s, shares)) }
+            starts.push(jobs.len())
+        }
+        let parts: Vec<audio.Buffer> = std.tasks.for_n_bounded(jobs.len(), THREADS) { j => m.rehearse(now[jobs[j].0], samplers[jobs[j].0], jobs[j].1, jobs[j].2) }
+        let played: Vec<audio.Buffer> = std.tasks.for_n_bounded(now.len(), THREADS) { k => m.polish(now[k], parts.view_of()[starts[k]..starts[k + 1]]) }
+        let k: u64 = 0
+        for buf in move played { m.seat(now[k], move buf); k += 1 }
+        done += now.len()
     }
 }
 
@@ -15,6 +43,8 @@ pub fn perform_recordings(mut m: Mix) needs { std.sys.Fs, std.sys.Env } fails { 
 priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sampler needs { std.sys.Fs, std.sys.Env } fails { Error } {
     let home = std.sys.Env.var("BLOODSOUND_HOME") ?? "."
     let files: Vec<str> = []
+    let packs: Vec<str> = []
+    let plays: Vec<Playback> = []
     let frames: Vec<u64> = []
     for found in map.uses(notes, pedal_ns) {
         let .Some(u) = found else { fail err(ErrorKind.Music, "a note is outside the range of '${map.pack}'") }
@@ -24,12 +54,12 @@ priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sam
         for i in 0..files.len() {
             if files[i] == u.file { frames[i] = std.num.max(frames[i], need); known = true; break }
         }
-        if !known { files.push(u.file.clone()); frames.push(need) }
+        if !known { files.push(u.file.clone()); packs.push(u.pack.clone()); plays.push(u.play); frames.push(need) }
     }
     let clips: Vec<Clip> = []
     for i in 0..files.len() {
-        let buf = read_recording("$home/assets/instruments/${map.pack}/${files[i]}", map.pack, frames[i])?
-        clips.push(Clip.prepare(files[i], move buf, map.sustained))
+        let buf = read_recording("$home/assets/instruments/${packs[i]}/${files[i]}", packs[i], frames[i])?
+        clips.push(Clip.prepare(files[i], move buf, plays[i]))
     }
     Sampler { map: move map, clips, pedal_ns: pedal_ns.to_vec() }
 }

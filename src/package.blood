@@ -1,8 +1,8 @@
 /// `bloodsound`: deterministic code-first music, score, and sound-effect studio.
 Package {
     name: "bloodsound"
-    caps: [.Fs, .Env, .Stdio]
-    test_caps: [.Fs, .Env, .Stdio]
+    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    test_caps: [.Fs, .Env, .Stdio, .Scheduler]
     deps: [
         Dep { name: "audio" }
         Dep { name: "audio.sfx" }

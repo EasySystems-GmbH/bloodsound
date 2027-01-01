@@ -8,7 +8,7 @@ A piece is one source file. You write the notes, the timing and the instruments;
 
 ```sh
 ./scripts/bloodsound setup
-./scripts/bloodsound samples all      # recorded piano, drums, bass and orchestra, about 1.4 GB
+./scripts/bloodsound samples all      # recorded piano, drums, orchestra, guitars and voice, about 2.1 GB
 ./scripts/bloodsound play star_spangled_banner
 ./scripts/bloodsound render happy_birthday birthday.mp3
 ```
@@ -31,12 +31,15 @@ mix.play_recorded("right", right.notes.view_of(), bloodsound.grand_map(), [], bl
 
 Drums are patterns: `kit.drum(form, chorus, bloodsound.Drum.Ride, "x..x.xx..x.x")?`.
 
+Already have the notes? `./scripts/bloodsound import song.mid my_song` turns a MIDI, MusicXML or `.mxl` file into such a source file, ready to edit.
+
 Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix.play` with a computed instrument: `Piano`, `PluckedString`, `Mallet`, `Choir`, `Synth` or your own. [music_box.blood](src/examples/studies/music_box.blood) defines one in about 25 lines.
 
 ## Pieces
 
 | Piece | What it shows |
 |---|---|
+| [schon_immer](src/examples/flagship/schon_immer.blood) | An original that grows from one chord sequence on the piano to orchestra, band and choir, with a harp that circles the listener |
 | [star_spangled_banner](src/examples/flagship/star_spangled_banner.blood) | Recorded grand piano, four phrases, fermata and ritardando |
 | [happy_birthday](src/examples/flagship/happy_birthday.blood) | Recorded grand piano, the shortest complete arrangement |
 | [star_spangled_orchestra](src/examples/flagship/star_spangled_orchestra.blood) | The anthem for ten orchestra parts, from solo horn to tutti |

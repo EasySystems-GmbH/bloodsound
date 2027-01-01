@@ -5,12 +5,12 @@ description: Compose, arrange, render and check music and sound effects in Blood
 
 # bloodsound
 
-Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 1.4 GB; ask the person before downloading).
+Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 2.1 GB; ask the person before downloading).
 
 ## From a request to a piece
 
 1. **Find the music.** For a known tune, write down key, meter, pickup and the melody bar by bar before coding. Use only public-domain or original music.
-2. **Start the file.** `./scripts/bloodsound new <name>` copies a working two-hand piano piece.
+2. **Start the file.** `./scripts/bloodsound new <name>` copies a working two-hand piano piece. With a MIDI, MusicXML or `.mxl` file, use `import <file> <name>` instead and read its notes on what was left out.
 3. **Lay out the form.** Meter, pickup, named sections and a bar at the end for the last chord to ring out.
 4. **Write the melody alone.** Run `notes` and compare it with your source. Fix pitch and rhythm before harmony.
 5. **Add the accompaniment**, then dynamics, then timing (`ramp`, `hold`, `humanize`).
@@ -23,12 +23,15 @@ Run commands from the repository root. Run `./scripts/bloodsound setup` once, an
 
 | Write | Meaning |
 |---|---|
-| `C4:q` `F#3:e` `Bb4:h.` | Pitch, then length: `w h q e s t`, with `.` for dotted. C4 is middle C |
-| `C4:h+q` | Tied lengths |
+| `C4:q` `F#3:e` `Bb4:h.` | Pitch, then length: `w h q e s t x`, with `.` for dotted and `3` for triplets (`e3`). C4 is middle C |
+| `C4:h+q` `C4:h~` | Tied lengths; `~` ties to the next note, also across a bar line |
 | `[C4 E4 G4]:h` | Chord |
 | `r:q` | Rest |
 | `C4:q>` `C4:q'` `C4:q_` | Accent, staccato, tenuto |
 | `pp p mp mf f ff` | Dynamic from here on |
+| `p < C4:w f` | Grow (`<`) or fade (`>`) until the next dynamic, also inside one long note |
+| `( C4:q D4:q )` | Slur: joined without a new attack |
+| `pizz` `arco` | Pluck the strings; bow them again |
 | `*` | Pedal change; pass `part.pedal_ns` to `Piano` |
 
 Every bar must add up. A mistake fails with the bar number. More in [references/writing.md](references/writing.md).
@@ -50,13 +53,15 @@ Set ramps and holds **before** writing parts: notes take their time when written
 |---|---|
 | Grand piano, recorded | `mix.play_recorded("right", notes, grand_map(), pedal, options)` |
 | Double bass, recorded | `double_bass_map()`, C1 to A3, pedal `[]` |
-| Orchestra, recorded | `violins_map violas_map cellos_map flute_map clarinet_map trumpet_map horn_map trombone_map timpani_map`, pedal `[]`, `part.gate = 1.0` |
+| Orchestra, recorded | `violins_map violas_map cellos_map flute_map clarinet_map trumpet_map horn_map trombone_map timpani_map`, pedal `[]`, `part.gate = 1.0`. `'` plays real short strokes, `pizz` real plucked strings |
+| Harp, organ, guitars, recorded | `harp_map organ_map organ_pedal_map electric_guitar_map bass_guitar_map`, pedal `[]`. Write the bass as it sounds |
+| Men's choir, recorded | `mens_choir_map()`, D2 to E4, sings "ah". One singer: pass `ensemble(notes, 4, seed)` instead of `humanize` to get a group |
 | Jazz drums, recorded | `jazz_kit_map()` with a part written by `part.drum` |
 | Piano, modelled | `Piano { bright, hammer, sustain, pedal_ns }` |
 | Guitar, harp, bass strings | `PluckedString { damping, bright, pick_pos }` |
 | Bells, wood, glass | `Mallet { material, bright }` |
 | Voices | `Choir { vowel, attack_ms, release_ms }` |
-| Synth | `Synth { patch: patch_bass() }`, also `patch_pad`, `patch_pluck`, `patch_lead`, `patch_supersaw` |
+| Synth | `mix.play_synth("bass", notes, patch_bass(), options)`, also `patch_pad`, `patch_pluck`, `patch_lead`, `patch_supersaw` |
 | Drums, modelled | `part.drum(form, span, Drum.Snare, "....x.......x...")`, then `DrumKit { tune, ring, wires, bright }` |
 | Electronic drums | `mix.score(groove, key)`, then `score.drums(...)` and `mix.insert_score` |
 | Sound effects | `mix.track()`, then `tap`, `chime`, `sweep`, and `mix.insert_track` |
@@ -90,4 +95,6 @@ Set ramps and holds **before** writing parts: notes take their time when written
 ./scripts/bloodsound render round_the_room out.flac --surround --verify   # 5.1; also .m4a .ac3 .eac3 .wav
 ```
 
-Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Bluetooth and AirPlay carry stereo only; soundbars on HDMI ARC want `.ac3`.
+Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Move a bus with `mix.travel("harp", [Waypoint { at_ns, angle: 0.0 }, Waypoint { at_ns, angle: 360.0 }])`; angles may exceed 360 for further turns. Only the 5.1 mix moves.
+
+Bluetooth and AirPlay carry stereo only; soundbars on HDMI ARC want `.ac3`.

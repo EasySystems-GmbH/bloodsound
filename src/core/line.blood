@@ -5,6 +5,17 @@
 /// strings use `0`..`9`; `.` keeps the default.
 namespace bloodsound
 
+/// How a note is started, on instruments that were recorded in more than one way.
+@derive(Copy, Eq, Show)
+pub enum Stroke {
+    /// Held; very short notes are played short by themselves.
+    Open
+    /// Staccato: spiccato bows, tongued winds.
+    Short
+    /// Pizzicato.
+    Pluck
+}
+
 @derive(Copy)
 pub struct Note {
     pub at_ns: u64
@@ -12,6 +23,13 @@ pub struct Note {
     /// Fractional MIDI note (`69.0` = A4 = 440 Hz).
     pub midi: f32
     pub vel: f32
+    pub stroke: Stroke = Stroke.Open
+    /// Velocity gained by the end of the note: a swell, or a fade when negative.
+    pub swell: f32 = 0.0
+    /// Slurred: the pitch this note is reached from without a new attack.
+    pub from_midi: Option<f32> = .None
+    /// Slurred into the next note.
+    pub into_next: bool = false
 }
 
 @derive(Copy, Eq, Show)

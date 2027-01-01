@@ -26,7 +26,8 @@ usage: bloodsound <command>
   stems <piece> [DIR]        write one WAV per bus
   inspect <file>             measure any WAV or FLAC, e.g. a reference track
   new <name>                 start a piece from the template
-  check                      type-check, lint, test and verify every piece
+  import <file> <name>       turn a MIDI, MusicXML or .mxl file into the source of a new piece
+  check [--all]              type-check, lint, test and verify every piece that changed, or all
   test | lint | dag          one of those on its own
 
 Every piece command passes extra flags on, e.g. --set bpm=90, --only left, --json.
@@ -110,6 +111,23 @@ dag() {
 lint() { need_toolchain; (cd "$ROOT" && "$BLOOD" lint src tools); }
 tests() { need_toolchain; (cd "$ROOT" && "$BLOOD" test src && "$BLOOD" test tools); }
 
+# What a verdict depends on: the piece's program, bit for bit, and the installed recordings. Builds are
+# reproducible, so an edit that does not reach a piece leaves its fingerprint alone.
+fingerprint() {
+  { git hash-object "$ROOT/target/$1"; cat "$ROOT"/assets/instruments/*/.commit 2>/dev/null || true; } | git hash-object --stdin
+}
+
+# Verifies a piece unless the same fingerprint was CLEAN before. Only clean results are kept.
+verify_changed() {
+  local seen="$ROOT/target/verified" key
+  key="$(fingerprint "$1")"
+  if [[ -z "${CHECK_ALL:-}" && "$(cat "$seen/$1" 2>/dev/null || true)" == "$key" ]]; then echo "unchanged since it was CLEAN"; return 0; fi
+  rm -f "$seen/$1"
+  verify_any "$1" || return $?
+  mkdir -p "$seen"
+  echo "$key" > "$seen/$1"
+}
+
 # Verifies a built piece. One that plays recordings is also verified with the modelled sound,
 # which is what machines without the packs hear, CI among them.
 verify_any() {
@@ -129,16 +147,16 @@ check() {
   lint
   dag
   tests
-  # Build one after the other, then verify three at a time; each log is printed whole.
+  # Build one after the other, then verify two at a time; each uses several cores; each log is printed whole.
   local src name failed=0 logs names=() pids=() i k
   while read -r src; do names+=("$(basename "$src" .blood)"); done < <(pieces)
   for name in "${names[@]}"; do build "$name"; done
   logs="$(mktemp -d)"
-  for ((i = 0; i < ${#names[@]}; i += 3)); do
+  for ((i = 0; i < ${#names[@]}; i += 2)); do
     pids=()
-    for name in "${names[@]:i:3}"; do verify_any "$name" >"$logs/$name" 2>&1 & pids+=($!); done
+    for name in "${names[@]:i:2}"; do verify_changed "$name" >"$logs/$name" 2>&1 & pids+=($!); done
     k=0
-    for name in "${names[@]:i:3}"; do
+    for name in "${names[@]:i:2}"; do
       wait "${pids[k]}" || failed=1
       echo "== $name"; cat "$logs/$name"
       k=$((k + 1))
@@ -156,6 +174,31 @@ new_piece() {
   echo "src/examples/flagship/$1.blood"
 }
 
+# import_piece FILE NAME
+import_piece() {
+  [[ "$2" =~ ^[a-z][a-z0-9_]*$ ]] || die "a piece name is lower_snake_case"
+  [[ -z "$(pieces | grep -E "/$2\.blood$" || true)" ]] || die "'$2' already exists"
+  need_toolchain
+  local from to="src/examples/flagship/$2.blood" inner tmp
+  from="$(absolute "$1")"
+  [[ -f "$from" ]] || die "no file '$1'"
+  tmp="$(mktemp -d)"
+  # Expands now: tmp is gone by the time the trap runs.
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  if [[ "$from" == *.mxl ]]; then
+    command -v unzip >/dev/null || die "reading .mxl needs unzip; export uncompressed MusicXML instead"
+    inner="$(unzip -Z1 "$from" | grep -v '^META-INF/' | grep -E '\.(musicxml|xml)$' | head -n 1 || true)"
+    [[ -n "$inner" ]] || die "'$1' holds no score"
+    unzip -p "$from" "$inner" > "$tmp/score.musicxml"
+    from="$tmp/score.musicxml"
+  fi
+  (cd "$ROOT" && mkdir -p target && "$BLOOD" build src/cli/import.blood -o target/import >/dev/null)
+  "$ROOT/target/import" "$from" "$2" > "$tmp/piece.blood" || exit 1
+  mv "$tmp/piece.blood" "$ROOT/$to"
+  echo "$to"
+}
+
 command="${1:-help}"; [[ $# -gt 0 ]] && shift
 case "$command" in
   samples) exec "$ROOT/scripts/install-samples.sh" "$@" ;;
@@ -170,6 +213,7 @@ case "$command" in
     (cd "$ROOT" && mkdir -p target && "$BLOOD" build src/cli/inspect.blood -o target/inspect >/dev/null)
     "$ROOT/target/inspect" "$@" ;;
   new) [[ $# == 1 ]] || die "new needs one name"; new_piece "$1" ;;
+  import) [[ $# == 2 ]] || die "import needs a file and a name"; import_piece "$@" ;;
   verify|notes|params)
     [[ $# -gt 0 ]] || die "$command needs a piece"
     piece="$1"; shift; run_piece "$piece" "--$command" "$@" ;;
@@ -185,7 +229,10 @@ case "$command" in
     if command -v afplay >/dev/null; then afplay "$out"
     elif command -v ffplay >/dev/null; then ffplay -v error -nodisp -autoexit "$out"
     else die "no player found (afplay or ffplay); the file is $out"; fi ;;
-  check) check ;;
+  check)
+    [[ $# == 0 || "$*" == --all ]] || die "check takes only --all"
+    [[ $# == 0 ]] || export CHECK_ALL=1
+    check ;;
   test) tests ;;
   lint) lint ;;
   dag) dag ;;

@@ -1,0 +1,162 @@
+/// Reads Standard MIDI Files, formats 0 and 1.
+namespace bloodsound
+
+priv struct MidiReader { bytes: Vec<u8>, at: u64 }
+
+priv fn MidiReader.byte(mut r: MidiReader) -> u8 fails { Error } {
+    if r.at >= r.bytes.len() { fail err(ErrorKind.Music, "the MIDI file ends in the middle of an event") }
+    r.at += 1
+    r.bytes[r.at - 1]
+}
+
+priv fn MidiReader.big(mut r: MidiReader, count: u64) -> u64 fails { Error } {
+    let v: u64 = 0
+    for _ in 0..count { v = v * 256 + r.byte()?.to_u64() }
+    v
+}
+
+/// A length in groups of seven bits, at most four of them.
+priv fn MidiReader.varied(mut r: MidiReader) -> u64 fails { Error } {
+    let v: u64 = 0
+    for _ in 0..4 {
+        let b = r.byte()?
+        v = v * 128 + (b & 127u8).to_u64()
+        if b < 128u8 { return v }
+    }
+    fail err(ErrorKind.Music, "the MIDI file holds a broken length")
+}
+
+/// What one MIDI channel of one track has collected.
+priv struct MidiChannel { track: u64, channel: u8, program: u8, notes: Vec<ImportedNote>, open: Vec<(u8, u64, f32)> }
+
+pub fn read_midi(bytes: [u8]) -> ImportedScore fails { Error } {
+    let r = MidiReader { bytes: bytes.to_vec(), at: 0 }
+    if r.big(4)? != 0x4D546864 { fail err(ErrorKind.Music, "this is not a MIDI file") }
+    let header = r.big(4)?
+    let format = r.big(2)?
+    let tracks = r.big(2)?
+    let division = r.big(2)?
+    if format > 1 { fail err(ErrorKind.Music, "MIDI format $format holds separate songs; export format 0 or 1") }
+    if division == 0 || division >= 32_768 { fail err(ErrorKind.Music, "the MIDI file counts film frames instead of beats") }
+    r.at = 8 + header
+    let score = ImportedScore {}
+    let meter: Option<u32> = .None
+    let names: Vec<str> = []
+    let channels: Vec<MidiChannel> = []
+    let pedal = false
+    for t in 0..tracks {
+        names.push("")
+        if r.at + 8 > r.bytes.len() { break }
+        let kind = r.big(4)?
+        let size = r.big(4)?
+        let end = r.at + size
+        if end > r.bytes.len() { fail err(ErrorKind.Music, "the MIDI file is cut off") }
+        if kind != 0x4D54726B { r.at = end; continue }
+        let now: u64 = 0
+        let status: u8 = 0
+        while r.at < end {
+            now += r.varied()?
+            let tick = (now * IMPORT_TICKS + division / 2) / division
+            let first = r.byte()?
+            if first == 0xFFu8 {
+                let what = r.byte()?
+                let len = r.varied()?
+                let from = r.at
+                if from + len > end { fail err(ErrorKind.Music, "the MIDI file is cut off") }
+                if what == 0x03u8 { names[t] = plain_name(r.bytes.view_of()[from..from + len]) }
+                if what == 0x51u8 && len == 3 { let us = r.big(3)?; if us > 0 { score.tempos.push((tick, 60_000_000.0 / us.to_f64())) } }
+                if what == 0x58u8 && len >= 2 {
+                    let count = r.byte()?.to_u64()
+                    let unit = r.byte()?
+                    let beats = bar_beats(count, if unit < 7u8 { 1u64 << unit.to_u64() } else { 0 })?
+                    if (meter ?? beats) != beats { fail err(ErrorKind.Music, "the meter changes during the piece; one meter per piece is supported") }
+                    meter = .Some(beats)
+                }
+                r.at = from + len
+                continue
+            }
+            if first == 0xF0u8 || first == 0xF7u8 { let len = r.varied()?; r.at += len; continue }
+            if first >= 0x80u8 { status = first } else { r.at -= 1 }
+            if status < 0x80u8 || status >= 0xF0u8 { fail err(ErrorKind.Music, "the MIDI file holds an unknown event") }
+            let a = r.byte()?
+            let action = status / 16u8
+            let b = if action == 12u8 || action == 13u8 { 0u8 } else { r.byte()? }
+            let c = midi_channel(mut channels, t, status % 16u8)
+            if action == 12u8 { channels[c].program = a & 127u8 }
+            if action == 11u8 && a == 64u8 && b >= 64u8 { pedal = true }
+            if action == 9u8 && b > 0u8 { channels[c].open.push((a, tick, b.to_f32() / 127.0)) }
+            // A repeated note may start before its forerunner ends, so the oldest one ends first.
+            if action == 8u8 || (action == 9u8 && b == 0u8) {
+                for k in 0..channels[c].open.len() {
+                    let (key, since, vel) = channels[c].open[k]
+                    if key != a { continue }
+                    let len = std.num.max(tick - since, 1)
+                    channels[c].notes.push(ImportedNote { at: since, len, midi: a, vel })
+                    channels[c].open[k] = (255u8, 0, 0.0)
+                    break
+                }
+                channels[c].open.retain { (o: (u8, u64, f32)) -> bool => o.0 != 255u8 }
+            }
+        }
+        r.at = end
+    }
+    for c in channels {
+        if c.notes.is_empty() { continue }
+        score.tracks.push(ImportedTrack { name: names[c.track].clone(), program: c.program, drums: c.channel == 9u8, notes: c.notes.clone() })
+    }
+    if names.len() > 0 { score.title = names[0].clone() }
+    score.beats_per_bar = meter ?? 4u32
+    if pedal { score.remarks.push("The sustain pedal is not imported; add * marks where the harmony changes.") }
+    if score.tracks.is_empty() { fail err(ErrorKind.Music, "the MIDI file holds no notes") }
+    score.tempos.sort_by { (x: (u64, f64), y: (u64, f64)) -> Ordering => x.0.cmp(y.0) }
+    score
+}
+
+priv fn midi_channel(mut all: Vec<MidiChannel>, track: u64, channel: u8) -> u64 {
+    for i in 0..all.len() { if all[i].track == track && all[i].channel == channel { return i } }
+    all.push(MidiChannel { track, channel, program: 0u8, notes: [], open: [] })
+    all.len() - 1
+}
+
+/// Quarter notes in a bar of `count`/`unit`. Fails when that is not a whole number.
+pub fn bar_beats(count: u64, unit: u64) -> u32 fails { Error } {
+    if unit == 0 || count == 0 || count * 4 % unit != 0 || count * 4 / unit > 16 { fail err(ErrorKind.Music, "$count/$unit time is not supported: a bar must hold 1 to 16 whole quarter notes") }
+    (count * 4 / unit).to_u32()
+}
+
+/// Letters, digits, spaces and dashes of a name from outside, at most 40. Everything else could break
+/// out of the source code the importer writes.
+pub fn plain_name(bytes: [u8]) -> str {
+    let out: Vec<u8> = []
+    // Accented letters survive only in clean UTF-8; older files may use any code page.
+    let clean = try { let _ = std.text.from_utf8_slice(bytes)?; true } catch { std.Malformed => false }
+    for b in bytes {
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || (b >= 0xC3u8 && b <= 0xC9u8 && clean)
+        // The second half of an accented letter follows its first half or not at all.
+        let half = b >= 0x80u8 && b < 0xC0u8 && out.len() > 0 && out[out.len() - 1] >= 0xC3u8
+        if half || (out.len() < 40 && (letter || ((b == ' ' || b == '-') && out.len() > 0))) { out.push(b) }
+    }
+    std.text.from_utf8_lossy(out.view_of()).trim()
+}
+
+test "midi: running status, tempo, meter and a zero velocity as note-off" {
+    let file: Vec<u8> = []
+    for b in [
+        0x4Du64, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 1, 0xE0
+        0x4D, 0x54, 0x72, 0x6B, 0, 0, 0, 42
+        0, 0xFF, 3, 5, 0x41, 0x22, 0x24, 0x62, 0x63
+        0, 0xFF, 0x51, 3, 0x0F, 0x42, 0x40
+        0, 0xFF, 0x58, 4, 6, 3, 24, 8
+        0, 0xC0, 40
+        0, 0x90, 60, 100, 0x83, 0x60, 60, 0, 0, 64, 80, 0x81, 0x70, 64, 0
+    ] { file.push(b.to_u8()) }
+    let s = read_midi(file.view_of())?
+    assert s.title == "Abc" && s.beats_per_bar == 3u32 && s.tempos == [(0u64, 60.0f64)]
+    assert s.tracks.len() == 1 && s.tracks[0].program == 40u8 && s.tracks[0].notes.len() == 2
+    assert s.tracks[0].notes[0].len == 96 && s.tracks[0].notes[1].at == 96 && s.tracks[0].notes[1].len == 48
+    file.truncate(40)
+    assert (try read_midi(file.view_of())) is .Err(_)
+    assert (try read_midi([1u8, 2u8, 3u8, 4u8])) is .Err(_)
+    assert (try bar_beats(7, 8)) is .Err(_)
+    assert plain_name(std.bytes.of_str("Für \"Elise\"}€x").view_of()) == "Für Elisex"
+}

@@ -6,6 +6,7 @@ pub layer StudioHost = {
     std.sys.SystemFs,
     std.sys.SystemEnv,
     std.sys.SystemStdio,
+    std.tasks.PoolTasks,
 }
 
 priv fn write_file(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {

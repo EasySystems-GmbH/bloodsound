@@ -71,7 +71,7 @@ priv struct Voice { name: str, bar: u32, tune: str, last: str, angle: f64, pan: 
 
 priv fn Round.seat(c: Round, mut mix: bloodsound.Mix, name: str, p: bloodsound.Part, move map: bloodsound.SampleMap, on: bloodsound.BusOptions) {
     if c.sound == "recorded" { mix.play_recorded(name, p.notes.view_of(), move map, [], on) }
-    else { mix.play(name, p.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_lead() }, on) }
+    else { mix.play_synth(name, p.notes.view_of(), bloodsound.patch_lead(), on) }
 }
 
 pub fn main() -> u8 {
