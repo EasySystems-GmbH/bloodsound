@@ -12,9 +12,9 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 
 | Batch | Owns | May use |
 |---|---|---|
-| `src/core` | Errors, parameters, `Tempo`, `Form`, written notation (`Part`), drum patterns, step patterns (`Line`), reading MIDI and MusicXML | `pkg/audio` |
+| `src/core` | Errors, parameters, `Tempo`, `Form`, written notation (`Part`), drum patterns, step patterns (`Line`), reading and writing MIDI and MusicXML | `pkg/audio` |
 | `src/music` | `Instrument` and the instruments, sample maps, effects, `Mix`, `Piece` | core |
-| `src/verify` | Findings and the verdict, the note listing, the sound picture, the film | core, music |
+| `src/verify` | Findings and the verdict, the note listing, the sound picture, the film, comparing two versions | core, music |
 | `src/host` | WAV and PNG files, loading recordings, the shared command line | everything above |
 | `src/cli`, `src/examples` | Executables | everything above |
 
@@ -22,11 +22,13 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 
 ## Time
 
-`Tempo` maps score beats to nanoseconds. It integrates tempo ramps and adds holds, so a ritardando or fermata moves every later event in every part, and hands cannot drift apart. `Form` names sections and converts bar and beat to time. Bar 0 is the pickup.
+`Tempo` maps score beats to nanoseconds. It integrates tempo ramps and adds holds, so a ritardando or fermata moves every later event in every part, and hands cannot drift apart. `Form` names sections and converts bar and beat to time. Bar 0 is the pickup. A beat is a quarter note in every time signature; `Form.bar_beats` says how many a bar holds, and everything that counts bars asks it.
 
 `Part` notation is checked at every bar line. `Line` runs on a fixed step grid with swing and is meant for electronic patterns; it does not follow tempo ramps.
 
-`import` reads a file into `ImportedScore`, puts each beat on the grid that fits it best (sixteenths, triplets or thirty-seconds), sorts overlapping notes into voices and writes ordinary `Part` text. It refuses what the notation cannot hold, such as a changing meter, and lists what it left out.
+`import` reads a file into `ImportedScore`, puts each beat on the grid that fits it best (sixteenths, triplets or thirty-seconds), sorts overlapping notes into voices and writes ordinary `Part` text. A MusicXML score keeps its exact values, its repeats are written out in playing order, and grace notes take their time from the note before or the main note. What is left out is listed.
+
+`score` goes the other way. `Piece.written` turns nanoseconds back into beats and quantizes them, so humanized notes return to their written values; `Piece.played` keeps the performance and gives MIDI a tempo map in quarter-beat steps. A test reads both back with the importer.
 
 ## Sound
 
@@ -44,9 +46,15 @@ Bowed and blown instruments set `SampleMap.sustained`. Their recordings differ b
 
 Resampling uses one precomputed windowed-sinc kernel per playback speed. The host plays up to four buses at once and splits busy ones into shares; the split depends on the music, not the machine, so the samples stay the same everywhere.
 
-Every piece also has a 5.1 mix (`--surround`). A bus keeps its stereo signal before panning, so the two mixes place it independently: stereo by `pan`, surround by `BusOptions.place`, or across the front speakers when no place is given. Neighbouring speakers share a source at equal power. The reverb share of each bus also feeds a later, darker hall in the rear speakers. Loudness follows BS.1770 over all channels, and one limiter turns them down together so nothing moves in the room. `Mix.travel` moves a bus along waypoints, with the speaker gains blended in short steps. There is no Atmos and no headphone (binaural) rendering.
+Every piece also has a 5.1 mix (`--surround`). A bus keeps its stereo signal before panning, so the two mixes place it independently: stereo by `pan`, surround by `BusOptions.place`, or across the front speakers when no place is given. Neighbouring speakers share a source at equal power. The reverb share of each bus also feeds a later, darker hall in the rear speakers. Loudness follows BS.1770 over all channels, and one limiter turns them down together so nothing moves in the room. `Mix.travel` moves a bus along waypoints, with the speaker gains blended in short steps. There is no Atmos.
 
-The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
+`--headphones` places the same buses around a head. Each channel reaches both ears with its own delay and shadow, after the formulas of Woodworth and of Brown and Duda for a sphere, and by way of four walls. No measured ears are used, so front and back are told apart only by a darker tone.
+
+The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. The recorded grand adds what the Salamander pack holds besides the notes: the noise of each key coming up, the resonance a damper leaves, and the pedal. With the pedal down, `ring_open_strings` runs the bus through one resonator per partial of the undamped strings. Two buses under the same pedal share its noise.
+
+Other vowels and the women's choir come from the recorded singer: per note, filters with zeros on his four formants and poles on the wanted ones (`VoiceShape`).
+
+Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
 
 ## Film
 
@@ -54,7 +62,7 @@ The modelled piano is additive: up to 72 stretched partials per key on one to th
 
 ## What is not modelled
 
-The piano has no sympathetic resonance between keys, no half-pedalling, and repeated notes do not reuse a string that is still sounding. The recorded piano has no release or resonance samples yet. The choir is one recorded singer, multiplied. Import ignores the sustain pedal, grace notes and repeats.
+Strings ring along only under the pedal, not under keys held down in silence, and only with the recorded piano. Repeated notes do not reuse a string that is still sounding. All choirs are one recorded man, multiplied and reshaped. Import leaves out slurs, hairpins and cue notes.
 
 ## Checking
 

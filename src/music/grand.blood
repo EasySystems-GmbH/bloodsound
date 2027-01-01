@@ -1,0 +1,157 @@
+/// What a grand piano does besides the struck strings: keys fall back, dampers leave a breath of
+/// resonance, the pedal moves, and with the pedal down every string answers the others. Noises and
+/// resonance are recordings from the Salamander pack at its own levels; the open strings are computed.
+namespace bloodsound
+
+/// Level in dB for a velocity of which the share `track` counts, as SFZ players do it.
+priv fn tracked_db(track: f64, vel: f32) -> f64 {
+    let v = std.num.clamp(vel, 0.0, 1.0).to_f64()
+    20.0 * std.f64.log10(1.0 - track + track * v * v)
+}
+
+priv fn action_use(m: SampleMap, file: str, step: f64, gain_db: f64, held_s: f64, fade_s: f64) -> SampleUse {
+    let held = (held_s * audio.SR_F64).to_u64()
+    SampleUse {
+        pack: m.pack.clone(), file: "Samples/$file.flac", play: Playback.AsRecorded, step, turn: 0, held
+        gain: m.action * audio.db_to_lin(gain_db.to_f32()), sounding: held + (fade_s * audio.SR_F64).to_u64()
+    }
+}
+
+/// The recordings that follow from releasing keys and moving the pedal, with their instants. `pedal_heard`
+/// is off for a second bus under the same pedal, which moves only once.
+pub fn SampleMap.action_uses(m: SampleMap, notes: [Note], pedal: [PedalMark], pedal_heard: bool) -> Vec<(u64, SampleUse)> {
+    let out: Vec<(u64, SampleUse)> = []
+    if !(m.action > 0.0) { return out }
+    for n in notes {
+        let key = std.num.clamp(n.midi + 0.5, 21.0, 108.0).to_u64()
+        let up = n.at_ns + n.dur_ns
+        out.push((up, action_use(m, "rel${key - 20}", 1.0, -37.0 - 2.0 * n.dur_ns.to_f64() * 1.0e-9 + tracked_db(0.82, n.vel), 0.3, 0.15)))
+        // The damper meets a string that has had time to fade.
+        let off = pedalled_off(up, pedal, n.at_ns + 30_000_000_000)
+        let age = (off - n.at_ns).to_f64() * 1.0e-9
+        if key > 82 || age > 8.0 { continue }
+        let root = 21 + (key - 20) / 3 * 3
+        let name = "${["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][root % 12]}${root / 12 - 1}"
+        let loud = n.vel * 127.0 >= 44.5
+        let fall = if key < 29 { 6.0 } else if key < 38 { 7.0 } else if key < 50 { 8.0 } else { 9.0 }
+        let gain_db = if loud { -4.0 - fall * age } else { -7.0 * age }
+        out.push((off, action_use(m, "harm${if loud { "L" } else { "S" }}$name", std.f64.exp2((n.midi.to_f64() - root.to_f64()) / 12.0), gain_db + tracked_db(0.92, n.vel), 1.6, 0.8)))
+    }
+    if !pedal_heard { return out }
+    let down = false
+    for i in 0..pedal.len {
+        let p = pedal[i]
+        if p.what == PedalMove.Half { continue }
+        // The noise of one movement ends with the next.
+        let room = if i + 1 < pedal.len { (pedal[i + 1].at_ns - std.num.min(p.at_ns, pedal[i + 1].at_ns)).to_f64() * 1.0e-9 } else { 4.0 }
+        if down { out.push((p.at_ns, action_use(m, "pedalU${i % 2 + 1}", 1.0, -19.0, 0.4, 0.2))) }
+        down = p.what == PedalMove.Change
+        if down { out.push((p.at_ns + 60_000_000, action_use(m, "pedalD${i % 2 + 1}", 1.0, -20.0, std.num.clamp(room, 0.1, 4.0), 0.1))) }
+    }
+    out
+}
+
+/// One partial of an open string.
+@derive(Copy)
+priv struct OpenString { turn: f64, feed: f64, free: f64, held: f64, touched: f64, left: f64, right: f64, y1: f64, y2: f64 }
+
+/// How strongly the bridge drives a string that is not struck.
+priv const COUPLING: f64 = 0.0000026
+
+priv fn open_strings() -> Vec<OpenString> {
+    let out: Vec<OpenString> = []
+    for key in 21..89 {
+        let midi = key.to_f64()
+        let f0 = 440.0 * std.f64.exp2((midi - 69.0) / 12.0)
+        let t60 = std.num.clamp(20.0 * std.f64.exp2(-(midi - 36.0) / 25.0), 0.6, 20.0) * 0.6
+        let (left, right) = audio.equal_power_pan(((midi - 64.0) / 44.0 * 0.30).to_f32())
+        for h in 1..(if key < 64 { 4u64 } else { 2u64 }) {
+            let w = std.f64.TAU * f0 * h.to_f64() / audio.SR_F64
+            let touched = std.f64.pow(audio.db_to_lin(half_pedal_db(midi.to_f32())).to_f64(), 1.0 / HALF_FRAMES.to_f64())
+            out.push(OpenString {
+                turn: std.f64.cos(w) * 2.0, feed: COUPLING * std.f64.sin(w) / h.to_f64(), free: decay_factor(t60 / h.to_f64()), held: decay_factor(0.25), touched
+                left: left.to_f64(), right: right.to_f64(), y1: 0.0, y2: 0.0
+            })
+        }
+    }
+    out
+}
+
+/// Adds what the undamped strings sing while the pedal is down.
+pub fn ring_open_strings(mut b: audio.Buffer, pedal: [PedalMark], level: f32) {
+    if pedal.len == 0 || !(level > 0.0) { return }
+    let strings = open_strings()
+    let frames = b.frames()
+    let block: u64 = 480
+    let next: u64 = 0
+    let down = false
+    let touched: u64 = 0
+    // Blocks left in which damped strings still sound.
+    let dying: u64 = 0
+    for k in 0..(frames + block - 1) / block {
+        let from = k * block
+        let to = std.num.min(from + block, frames)
+        while next < pedal.len && audio.ns_to_frame(pedal[next].at_ns, audio.SR) < to {
+            match pedal[next].what {
+                .Half => { touched = HALF_FRAMES / block }
+                // Every other mark lets the dampers fall for a moment.
+                .Change => { if down { dying = 12 } else { dying = 0 }; down = true }
+                .Lift => { dying = 40; down = false }
+            }
+            next += 1
+        }
+        if !down && dying == 0 { continue }
+        for s in 0..strings.len() {
+            let o = strings[s]
+            let r = if dying > 0 { o.held } else if touched > 0 { o.free * o.touched } else { o.free }
+            let a = o.turn * r
+            let c = r * r
+            for i in from..to {
+                let x = (b.samples[i * 2] + b.samples[i * 2 + 1]).to_f64() * 0.5
+                let y = a * o.y1 - c * o.y2 + o.feed * x
+                o.y2 = o.y1
+                o.y1 = y
+                b.samples[i * 2] += (y * o.left).to_f32() * level
+                b.samples[i * 2 + 1] += (y * o.right).to_f32() * level
+            }
+            strings[s] = o
+        }
+        touched -= std.num.min(touched, 1)
+        dying -= std.num.min(dying, 1)
+    }
+}
+
+/// Energy of a stretch in dB.
+priv fn stretch_db(b: audio.Buffer, from: u64, to: u64) -> f64 {
+    let sum: f64 = 1.0e-20
+    for i in from * 2..to * 2 { sum += b.samples[i].to_f64() * b.samples[i].to_f64() }
+    10.0 * std.f64.log10(sum / ((to - from) * 2).to_f64())
+}
+
+test "grand: keys, dampers and the pedal each leave their noise" {
+    let n = Note { at_ns: 0, dur_ns: 1_000_000_000, midi: 60.0, vel: 0.62 }
+    let pedal = [PedalMark { at_ns: 500_000_000 }, PedalMark { at_ns: 3_000_000_000, what: PedalMove.Lift }]
+    let all = grand_map().action_uses([n], pedal, true)
+    assert all.len() == 4
+    assert all[0].0 == 1_000_000_000u64 && all[0].1.file == "Samples/rel40.flac"
+    assert all[1].0 == 3_000_000_000u64 && all[1].1.file == "Samples/harmLC4.flac" && all[1].1.step == 1.0
+    assert all[2].1.file.contains("pedalD") && all[3].1.file.contains("pedalU")
+    assert grand_map().action_uses([n], pedal, false).len() == 2
+    // A string that rang longer leaves less behind.
+    let dry = grand_map().action_uses([n], [], true)
+    assert dry[1].1.gain > all[1].1.gain * 2.0
+    assert violins_map().action_uses([n], [], true).is_empty()
+}
+
+test "grand: open strings answer under the pedal and stop with it" {
+    let b = audio.Buffer.silent(audio.SR, 192_000)
+    for i in 0..48_000 { let x = 0.2 * std.f64.sin(i.to_f64() * 261.63 * std.f64.TAU / 48_000.0).to_f32(); b.samples[i * 2] = x; b.samples[i * 2 + 1] = x }
+    let free = b.clone()
+    ring_open_strings(mut free, [PedalMark { at_ns: 0 }, PedalMark { at_ns: 2_500_000_000, what: PedalMove.Lift }], 1.0)
+    let sung = stretch_db(free, 60_000, 100_000) - stretch_db(b, 0, 48_000)
+    assert sung > -42.0 && sung < -18.0
+    assert stretch_db(free, 150_000, 190_000) < stretch_db(free, 60_000, 100_000) - 40.0
+    let dry = b.clone()
+    ring_open_strings(mut dry, [], 1.0)
+    assert stretch_db(dry, 60_000, 100_000) < -150.0
+}

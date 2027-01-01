@@ -5,7 +5,7 @@ description: Compose, arrange, render and check music and sound effects in Blood
 
 # bloodsound
 
-Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 2.1 GB; ask the person before downloading).
+Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples starter` for a recorded piano (190 MB) or `samples all` for every instrument (about 2.1 GB); ask the person before downloading.
 
 ## From a request to a piece
 
@@ -32,7 +32,7 @@ Run commands from the repository root. Run `./scripts/bloodsound setup` once, an
 | `p < C4:w f` | Grow (`<`) or fade (`>`) until the next dynamic, also inside one long note |
 | `( C4:q D4:q )` | Slur: joined without a new attack |
 | `pizz` `arco` | Pluck the strings; bow them again |
-| `*` | Pedal change; pass `part.pedal_ns` to `Piano` |
+| `*` `*half` `*up` | Pedal change; half a change, which keeps the bass; pedal up until the next `*`. Pass `part.pedal` to the piano |
 
 Every bar must add up. A mistake fails with the bar number. More in [references/writing.md](references/writing.md).
 
@@ -45,7 +45,9 @@ form.hold(30u32, 1.0, 1.5)                     // fermata: 1.5 extra beats
 part.humanize(7.0, 0.03, 21)                   // ms, velocity spread, seed
 ```
 
-Set ramps and holds **before** writing parts: notes take their time when written.
+Other time signatures: `Form.in_time(120.0, 7u32, 8u32)?` starts in 7/8, `form.change_time(9u32, 3u32, 4u32)?` changes to 3/4 from bar 9. A beat stays a quarter note, so 7/8 holds 3.5 beats.
+
+Set time signatures, ramps and holds **before** writing parts: notes take their time when written.
 
 ## Instruments
 
@@ -56,8 +58,9 @@ Set ramps and holds **before** writing parts: notes take their time when written
 | Orchestra, recorded | `violins_map violas_map cellos_map flute_map clarinet_map trumpet_map horn_map trombone_map timpani_map`, pedal `[]`, `part.gate = 1.0`. `'` plays real short strokes, `pizz` real plucked strings |
 | Harp, organ, guitars, recorded | `harp_map organ_map organ_pedal_map electric_guitar_map bass_guitar_map`, pedal `[]`. Write the bass as it sounds |
 | Men's choir, recorded | `mens_choir_map()`, D2 to E4, sings "ah". One singer: pass `ensemble(notes, 4, seed)` instead of `humanize` to get a group |
+| Choirs on other vowels | `mens_choir_on(SungVowel.Oo)`, `womens_choir_on(SungVowel.Ah)`, G3 to E5: `Ah Oh Oo Eh Ee`. Reshaped from the one recorded man, so let a person judge them |
 | Jazz drums, recorded | `jazz_kit_map()` with a part written by `part.drum` |
-| Piano, modelled | `Piano { bright, hammer, sustain, pedal_ns }` |
+| Piano, modelled | `Piano { bright, hammer, sustain, pedal }` |
 | Guitar, harp, bass strings | `PluckedString { damping, bright, pick_pos }` |
 | Bells, wood, glass | `Mallet { material, bright }` |
 | Voices | `Choir { vowel, attack_ms, release_ms }` |
@@ -89,6 +92,22 @@ Set ramps and holds **before** writing parts: notes take their time when written
 ./scripts/bloodsound render star_spangled_banner last.wav --section Banner
 ```
 
+Two versions to choose from? The louder one always seems better, so compare them at equal loudness:
+
+```sh
+./scripts/bloodsound compare star_spangled_banner --set bright=0.3 --vs --set bright=0.7
+```
+
+It names the differences and writes both in turns, six seconds each, for a person to hear.
+
+## Score
+
+```sh
+./scripts/bloodsound score star_spangled_banner banner.musicxml   # or .mid
+```
+
+MusicXML holds the written values, MIDI the performance with its tempo changes and humanized times. Slurs, hairpins, pizzicato and half pedals are not in the MusicXML.
+
 ## Surround
 
 ```sh
@@ -96,6 +115,8 @@ Set ramps and holds **before** writing parts: notes take their time when written
 ```
 
 Place a bus with `BusOptions { place: .Some(Place { angle: 110.0, spread: 8.0 }) }`. Angles run clockwise: `-30` and `30` are the front speakers, `0` the centre, `110` and `-110` the rear ones. `lfe` sends the lowest octaves to the subwoofer. Keep `pan` as well, because the stereo mix uses it. Move a bus with `mix.travel("harp", [Waypoint { at_ns, angle: 0.0 }, Waypoint { at_ns, angle: 360.0 }])`; angles may exceed 360 for further turns. The 5.1 mix moves around the listener; the stereo mix moves left and right and gets a little softer behind.
+
+`--headphones` instead of `--surround` uses the same places for two ears. It is for headphones only.
 
 Bluetooth and AirPlay carry stereo only; soundbars on HDMI ARC want `.ac3`.
 

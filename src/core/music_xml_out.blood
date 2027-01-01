@@ -1,0 +1,277 @@
+/// Writes an `ImportedScore` as partwise MusicXML, for MuseScore, Dorico, Sibelius and the like.
+namespace bloodsound
+
+/// Note value, dots and triplet of a name such as `q.` or `e3`.
+priv struct WrittenValue { ticks: u64, kind: str, dotted: bool, triplet: bool }
+
+priv fn written_values(ticks: u64) -> Vec<WrittenValue> fails { Error } {
+    let out: Vec<WrittenValue> = []
+    let .Some(text) = spell_ticks(ticks) else { fail err(ErrorKind.Music, "a length of $ticks/96 quarter notes cannot be written") }
+    for name in text.split("+") {
+        let b = name.byte(0)
+        let (kind, full) = if b == 'w' { ("whole", 384u64) } else if b == 'h' { ("half", 192u64) } else if b == 'q' { ("quarter", 96u64) }
+            else if b == 'e' { ("eighth", 48u64) } else if b == 's' { ("16th", 24u64) } else if b == 't' { ("32nd", 12u64) } else { ("64th", 6u64) }
+        let dotted = name.ends_with(".")
+        let triplet = name.ends_with("3")
+        out.push(WrittenValue { ticks: if dotted { full * 3 / 2 } else if triplet { full * 2 / 3 } else { full }, kind: kind.clone(), dotted, triplet })
+    }
+    out
+}
+
+/// Text that is safe between tags and in attributes.
+priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;") }
+
+/// The key signature that needs the fewest accidentals, in sharps, or flats when negative.
+pub fn ImportedScore.key_fifths(s: ImportedScore) -> i64 {
+    let count: Vec<u64> = Vec.filled(12, 0)
+    for t in s.tracks { if !t.drums { for n in t.notes { count[(n.midi % 12u8).to_u64()] += n.len } } }
+    let best: i64 = 0
+    let least: u64 = 0xFFFF_FFFF_FFFF
+    for step in 0..13 {
+        // 0, 1, -1, 2, -2 and so on: few signs win a draw.
+        let half = ((step + 1) / 2).to_i64()
+        let fifths = if step % 2 == 1 { half } else { -half }
+        let outside: u64 = 0
+        for pc in 0..12 { if !in_key(pc.to_i64(), fifths) { outside += count[pc] } }
+        if outside < least { least = outside; best = fifths }
+    }
+    best
+}
+
+/// Place of a pitch class on the line of fifths, where C is 0 and G is 1, nearest to the key.
+priv fn line_place(pc: i64, fifths: i64) -> i64 {
+    let at = (pc * 7) % 12
+    while at > fifths + 8 { at -= 12 }
+    while at < fifths - 3 { at += 12 }
+    at
+}
+
+priv fn in_key(pc: i64, fifths: i64) -> bool { let at = line_place(pc, fifths); at >= fifths - 1 && at <= fifths + 5 }
+
+/// `<step>`, `<alter>` and `<octave>` of a key.
+priv fn pitch_tags(midi: u8, fifths: i64) -> str {
+    let at = line_place((midi % 12u8).to_i64(), fifths)
+    // F C G D A E B, each block of seven one sharp higher.
+    let letter = (at + 1 + 70) % 7
+    let alter = (at + 1 + 70 - letter) / 7 - 10
+    let names: [str; 7] = ["F", "C", "G", "D", "A", "E", "B"]
+    let base: [i64; 7] = [5i64, 0i64, 7i64, 2i64, 9i64, 4i64, 11i64]
+    let octave = (midi.to_i64() - alter - base[letter.to_u64()]) / 12 - 1
+    "<step>${names[letter.to_u64()]}</step>${if alter != 0 { "<alter>$alter</alter>" } else { "" }}<octave>$octave</octave>"
+}
+
+/// Staff line on which a drum is usually written.
+priv fn drum_line(key: u8) -> (str, u64) {
+    if key <= 36u8 { ("F", 4) } else if key == 44u8 { ("D", 4) } else if key <= 40u8 { ("C", 5) } else if key == 42u8 || key == 46u8 { ("G", 5) }
+    else if key <= 45u8 { ("A", 4) } else if key <= 48u8 { ("E", 5) } else if key == 49u8 || key == 57u8 { ("A", 5) } else { ("F", 5) }
+}
+
+/// A piece of a chord or rest between two bar lines.
+priv struct WrittenPiece { value: WrittenValue, chord: Option<u64>, begins: bool, ends: bool, opens: bool, closes: bool }
+
+/// Cuts one voice of one bar into notatable pieces and marks where triplets begin and end.
+priv fn bar_pieces(voice: [Chord], from: u64, to: u64) -> Vec<WrittenPiece> fails { Error } {
+    let out: Vec<WrittenPiece> = []
+    let now = from
+    for i in 0..voice.len {
+        let c = voice[i]
+        let start = std.num.max(c.at, from)
+        let end = std.num.min(c.at + c.len, to)
+        if start >= end { continue }
+        if start > now { push_pieces(mut out, start - now, .None, true, true)? }
+        push_pieces(mut out, end - start, .Some(i), c.at >= from, c.at + c.len <= to)?
+        now = end
+    }
+    if now < to { push_pieces(mut out, to - now, .None, true, true)? }
+    let run: u64 = 0
+    for i in 0..out.len() {
+        if !out[i].value.triplet { run = 0; continue }
+        out[i].opens = run == 0
+        run += out[i].value.ticks
+        let last = i + 1 == out.len() || !out[i + 1].value.triplet
+        if last || run % 96 == 0 { out[i].closes = true; run = 0 }
+    }
+    out
+}
+
+priv fn push_pieces(mut out: Vec<WrittenPiece>, ticks: u64, chord: Option<u64>, begins: bool, ends: bool) fails { Error } {
+    let values = written_values(ticks)?
+    for i in 0..values.len() {
+        out.push(WrittenPiece { value: values[i].clone(), chord, begins: begins && i == 0, ends: ends && i + 1 == values.len(), opens: false, closes: false })
+    }
+}
+
+priv fn note_tags(p: WrittenPiece, voice: [Chord], number: u64, part: u64, track: ImportedTrack, fifths: i64, held: bool) -> str {
+    let out = ""
+    let shape = "<voice>$number</voice><type>${p.value.kind}</type>${if p.value.dotted { "<dot/>" } else { "" }}"
+    if p.value.triplet { shape.push("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>") }
+    let tuplet = "${if p.opens { "<tuplet type=\"start\"/>" } else { "" }}${if p.closes && !p.opens { "<tuplet type=\"stop\"/>" } else { "" }}"
+    let .Some(i) = p.chord else {
+        return "<note><rest/><duration>${p.value.ticks}</duration>$shape${if tuplet.is_empty() { "" } else { "<notations>$tuplet</notations>" }}</note>\n"
+    }
+    let keys = voice[i].keys.clone()
+    keys.sort()
+    for k in 0..keys.len() {
+        out.push("<note>${if k > 0 { "<chord/>" } else { "" }}")
+        if track.drums {
+            let (step, octave) = drum_line(keys[k])
+            out.push("<unpitched><display-step>$step</display-step><display-octave>$octave</display-octave></unpitched>")
+        } else { out.push("<pitch>${pitch_tags(keys[k], fifths)}</pitch>") }
+        out.push("<duration>${p.value.ticks}</duration>${if p.begins { "" } else { "<tie type=\"stop\"/>" }}${if p.ends { "" } else { "<tie type=\"start\"/>" }}")
+        if track.drums { out.push("<instrument id=\"P$part-I${keys[k]}\"/>") }
+        out.push(shape)
+        let marks = "${if p.begins { "" } else { "<tied type=\"stop\"/>" }}${if p.ends { "" } else { "<tied type=\"start\"/>" }}"
+        if k == 0 {
+            marks.push(tuplet)
+            if voice[i].stroke == Stroke.Short && p.begins { marks.push("<articulations><staccato/></articulations>") }
+            if held && p.ends { marks.push("<fermata/>") }
+        }
+        if !marks.is_empty() { out.push("<notations>$marks</notations>") }
+        out.push("</note>\n")
+    }
+    out
+}
+
+priv fn time_tags(count: u32, unit: u32) -> str { "<time><beats>$count</beats><beat-type>$unit</beat-type></time>" }
+
+/// Things that happen in a bar whatever the voices do: tempo and pedal.
+priv fn bar_events(s: ImportedScore, t: ImportedTrack, leads: bool, from: u64, to: u64) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    if leads {
+        for i in 0..s.tempos.len() {
+            let (at, bpm) = s.tempos[i]
+            if at < from || at >= to { continue }
+            let shown = std.f64.round(bpm * 100.0) / 100.0
+            // Only the opening tempo is printed; the steps of a ritardando are for playback.
+            out.push((at, if i == 0 { "<direction placement=\"above\"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$shown</per-minute></metronome></direction-type><sound tempo=\"$shown\"/></direction>\n" } else { "<sound tempo=\"$shown\"/>\n" }))
+        }
+    }
+    for i in 0..t.pedal.len() {
+        let (at, press) = t.pedal[i]
+        // Up and down again within a sixteenth is one change, written where the pedal comes up.
+        if press && i > 0 && !t.pedal[i - 1].1 && at < t.pedal[i - 1].0 + 24 { continue }
+        let again = !press && i + 1 < t.pedal.len() && t.pedal[i + 1].1 && t.pedal[i + 1].0 < at + 24
+        if at < from || at >= to { continue }
+        let what = if again { "change" } else if press { "start" } else { "stop" }
+        out.push((at, "<direction placement=\"below\"><direction-type><pedal type=\"$what\" line=\"yes\"/></direction-type></direction>\n"))
+    }
+    out.sort_by { (a: (u64, str), b: (u64, str)) -> Ordering => a.0.cmp(b.0) }
+    out
+}
+
+/// The score as MusicXML 4.0. Every track becomes a part.
+pub fn ImportedScore.to_music_xml(s: ImportedScore) -> str fails { Error } {
+    let end: u64 = 1
+    for t in s.tracks { for n in t.notes { end = std.num.max(end, n.at + n.len) } }
+    let edges: Vec<u64> = []
+    if s.pickup > 0 { edges.push(0) }
+    for x in s.bar_lines(end)? { edges.push(x) }
+    let fifths = s.key_fifths()
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 4.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\">\n"
+    out.push("<score-partwise version=\"4.0\">\n<work><work-title>${escaped(s.title)}</work-title></work>\n<identification><encoding><software>bloodsound</software></encoding></identification>\n<part-list>\n")
+    for i in 0..s.tracks.len() {
+        let t = s.tracks[i]
+        let channel = if t.drums { 10 } else { let c = i % 15 + 1; if c >= 10 { c + 1 } else { c } }
+        out.push("<score-part id=\"P${i + 1}\"><part-name>${escaped(t.name)}</part-name>")
+        let drums: Vec<u8> = []
+        if t.drums { for n in t.notes { if !drums.contains(n.midi) { drums.push(n.midi) } } }
+        drums.sort()
+        if !t.drums { drums.push(0u8) }
+        for k in drums { out.push("<score-instrument id=\"P${i + 1}-I$k\"><instrument-name>${if t.drums { "Drum $k" } else { escaped(t.name) }}</instrument-name></score-instrument>") }
+        for k in drums { out.push("<midi-instrument id=\"P${i + 1}-I$k\"><midi-channel>$channel</midi-channel><midi-program>${t.program + 1u8}</midi-program>${if t.drums { "<midi-unpitched>${k + 1u8}</midi-unpitched>" } else { "" }}</midi-instrument>") }
+        out.push("</score-part>\n")
+    }
+    out.push("</part-list>\n")
+    for i in 0..s.tracks.len() {
+        let t = s.tracks[i]
+        let voices = voices_of(t)
+        let words: Vec<str> = []
+        for _ in voices { words.push("") }
+        let sum: u64 = 0
+        for n in t.notes { sum += n.midi.to_u64() }
+        let clef = if t.drums { "<sign>percussion</sign>" } else if sum / std.num.max(t.notes.len(), 1) < 57 { "<sign>F</sign><line>4</line>" } else { "<sign>G</sign><line>2</line>" }
+        out.push("<part id=\"P${i + 1}\">\n")
+        for b in 0..edges.len() - 1 {
+            let (from, to) = (edges[b], edges[b + 1])
+            let short = s.pickup > 0 && b == 0
+            out.push("<measure number=\"${if s.pickup > 0 { b } else { b + 1 }}\"${if short { " implicit=\"yes\"" } else { "" }}>\n")
+            let time = ""
+            for x in 0..s.times.len() { if s.times[x].0 == from || (x == 0 && b == 0) { time = time_tags(s.times[x].1, s.times[x].2) } }
+            if b == 0 {
+                if time.is_empty() { time = time_tags(4u32, 4u32) }
+                out.push("<attributes><divisions>$IMPORT_TICKS</divisions>${if t.drums { "" } else { "<key><fifths>$fifths</fifths></key>" }}$time<clef>$clef</clef></attributes>\n")
+            } else if !time.is_empty() && !(b == 1 && s.pickup > 0 && s.times[0].0 == from) { out.push("<attributes>$time</attributes>\n") }
+            let at = from
+            for (tick, tags) in bar_events(s, t, i == 0, from, to) {
+                if tick > at { out.push("<forward><duration>${tick - at}</duration></forward>\n") }
+                out.push(tags)
+                at = tick
+            }
+            if at > from { out.push("<backup><duration>${at - from}</duration></backup>\n") }
+            for v in 0..voices.len() {
+                // A later voice that rests all bar is left out.
+                let sounds = for c in voices[v] { if c.at < to && c.at + c.len > from { break true } } else { false }
+                if v > 0 && !sounds { continue }
+                if v > 0 { out.push("<backup><duration>${to - from}</duration></backup>\n") }
+                for p in bar_pieces(voices[v].view_of(), from, to)? {
+                    let held = false
+                    if p.chord is .Some(c) {
+                        let chord = voices[v][c].clone()
+                        for h in s.holds { if h >= chord.at && h < chord.at + chord.len { held = true } }
+                        if p.begins {
+                            let word = dynamic_word(chord.vel, words[v])
+                            if word != words[v] {
+                                words[v] = word.clone()
+                                out.push("<direction placement=\"below\"><direction-type><dynamics><$word/></dynamics></direction-type><voice>${v + 1}</voice></direction>\n")
+                            }
+                        }
+                    }
+                    out.push(note_tags(p, voices[v].view_of(), v + 1, i + 1, t, fifths, held))
+                }
+            }
+            if b + 2 == edges.len() { out.push("<barline location=\"right\"><bar-style>light-heavy</bar-style></barline>\n") }
+            out.push("</measure>\n")
+        }
+        out.push("</part>\n")
+    }
+    out.push("</score-partwise>\n")
+    out
+}
+
+test "musicxml: keys, spelling and values" {
+    assert scale_of(60).key_fifths() == 0 && scale_of(67).key_fifths() == 1 && scale_of(65).key_fifths() == -1 && scale_of(61).key_fifths() == -5
+    assert pitch_tags(60u8, 0) == "<step>C</step><octave>4</octave>" && pitch_tags(61u8, 2) == "<step>C</step><alter>1</alter><octave>4</octave>"
+    assert pitch_tags(70u8, -1) == "<step>B</step><alter>-1</alter><octave>4</octave>" && pitch_tags(60u8, 7) == "<step>B</step><alter>1</alter><octave>3</octave>"
+    assert written_values(144)?[0].dotted && written_values(120)?.len() == 2
+}
+
+priv fn scale_of(root: u64) -> ImportedScore {
+    let notes: Vec<ImportedNote> = []
+    for step in [0u64, 2, 4, 5, 7, 9, 11] { notes.push(ImportedNote { at: step * 96, len: 96, midi: (root + step).to_u8(), vel: 0.62 }) }
+    ImportedScore { tracks: [ImportedTrack { name: "t", notes }] }
+}
+
+test "musicxml: what is written reads back the same" {
+    let note: fn(u64, u64, u8) -> ImportedNote = { at, len, midi => ImportedNote { at, len, midi, vel: 0.62 } }
+    let s = ImportedScore {
+        title: "A & B", pickup: 48, times: [(48u64, 7u32, 8u32), (384u64, 3u32, 4u32)], tempos: [(0u64, 90.0f64), (384u64, 60.0f64)], holds: [500u64]
+        tracks: [
+            ImportedTrack { name: "Keys", program: 11u8, pedal: [(48u64, true), (384u64, false)], notes: [
+                note(0, 48, 61u8), note(48, 432, 66u8), note(48, 32, 78u8), note(80, 32, 80u8), note(112, 32, 82u8), ImportedNote { stroke: Stroke.Short, ..note(480, 96, 66u8) }
+            ] }
+            ImportedTrack { name: "Kit", drums: true, notes: [note(48, 24, 36u8), note(96, 48, 42u8), note(96, 48, 38u8)] }
+        ]
+    }
+    let text = s.to_music_xml()?
+    assert text.contains("A &amp; B") && text.contains("<fermata/>") && text.contains("<tuplet type=\"stop\"/>") && text.contains("<fifths>5<")
+    let back = read_music_xml(text)?
+    assert back.pickup == 48 && back.times == s.times && back.tempos == s.tempos && back.tracks.len() == 2
+    assert back.tracks[0].program == 11u8 && back.tracks[0].pedal == s.tracks[0].pedal && back.tracks[1].drums
+    for t in 0..2 {
+        assert back.tracks[t].notes.len() == s.tracks[t].notes.len()
+        for n in s.tracks[t].notes {
+            let same = for k in back.tracks[t].notes { if k.at == n.at && k.len == n.len && k.midi == n.midi && k.stroke == n.stroke { break true } } else { false }
+            assert same
+        }
+    }
+}

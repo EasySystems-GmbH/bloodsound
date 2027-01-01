@@ -21,7 +21,11 @@ struct PartialTone {
 }
 
 /// One decaying sine as a rotating phasor; `decay` is the per-sample amplitude factor.
-fn ring(mut out: audio.Buffer, start: u64, off: u64, tone: PartialTone) {
+fn ring(mut out: audio.Buffer, start: u64, off: u64, tone: PartialTone) { ring_touched(mut out, start, off, tone, [], 1.0) }
+
+/// Like `ring`, and from each frame in `touches` a half pedal slowly takes the amplitude down to `touch`.
+fn ring_touched(mut out: audio.Buffer, start: u64, off: u64, tone: PartialTone, touches: [u64], touch: f64) {
+    let brush = std.f64.pow(touch, 1.0 / HALF_FRAMES.to_f64())
     let w = std.f64.TAU * tone.hz / audio.SR_F64
     let c = std.f64.cos(w)
     let s = std.f64.sin(w)
@@ -43,6 +47,7 @@ fn ring(mut out: audio.Buffer, start: u64, off: u64, tone: PartialTone) {
         im = im * c - re * s
         re = next
         env *= decay
+        for at in touches { if i >= at && i < at + HALF_FRAMES { env *= brush } }
         if env < FLOOR { break }
         i += 1
     }

@@ -47,8 +47,10 @@ pub struct SynthOrder {
 /// What the host needs to load a recorded instrument.
 pub struct Recording {
     pub map: SampleMap
-    pub pedal_ns: Vec<u64>
+    pub pedal: Vec<PedalMark>
     pub options: BusOptions
+    /// Whether this bus carries the noise of the pedal; only one of the buses that share it does.
+    pub pedal_heard: bool = true
 }
 
 pub struct Mix {
@@ -112,9 +114,11 @@ pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOpt
 
 /// Orders a recorded instrument as one bus. The piece stays a pure value: the host loads the
 /// recordings afterwards and calls `rehearse`, `polish` and `seat`.
-pub fn Mix.play_recorded(mut m: Mix, name: str, notes: [Note], move map: SampleMap, pedal_ns: [u64], options: BusOptions) {
+pub fn Mix.play_recorded(mut m: Mix, name: str, notes: [Note], move map: SampleMap, pedal: [PedalMark], options: BusOptions) {
     let struck = map.one_shot
-    let wanted = Recording { map: move map, pedal_ns: pedal_ns.to_vec(), options }
+    let pedal_heard = true
+    for b in m.buses { if b.recording is .Some(r) { if r.map.pack == map.pack && r.pedal.view_of() == pedal { pedal_heard = false } } }
+    let wanted = Recording { map: move map, pedal: pedal.to_vec(), options, pedal_heard }
     m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), struck, pan: options.pan, place: options.place, ambience: options.fx.reverb_mix, recording: .Some(move wanted) })
 }
 
@@ -140,7 +144,11 @@ pub fn Mix.rehearse(m: Mix, index: u64, sampler: Sampler, share: u64, shares: u6
 pub fn Mix.polish(m: Mix, index: u64, shares: [audio.Buffer]) -> audio.Buffer {
     let raw = shares[0].clone()
     for s in 1..shares.len { for i in 0..raw.samples.len() { raw.samples[i] += shares[s].samples[i] } }
-    let options = if m.buses[index].recording is .Some(r) { r.options } else { BusOptions {} }
+    let options = BusOptions {}
+    if m.buses[index].recording is .Some(r) {
+        options = r.options
+        ring_open_strings(mut raw, r.pedal.view_of(), r.map.action)
+    }
     m.processed(move raw, options)
 }
 

@@ -18,12 +18,25 @@ pub struct Section {
     pub span: BarSpan
 }
 
+/// A time signature, and the bar it starts in.
+@derive(Copy, Eq, Show)
+pub struct TimeChange {
+    pub bar: u32
+    pub count: u32
+    pub unit: u32
+}
+
+/// Quarter notes in one bar.
+pub fn TimeChange.beats(t: TimeChange) -> f64 { t.count.to_f64() * 4.0 / t.unit.to_f64() }
+
 pub struct Form {
     pub grid: audio.BeatGrid
     pub tempo: Tempo
     /// Beats before bar 1: an anacrusis such as the two notes that open "Happy Birthday".
     pub pickup_beats: f64 = 0.0
     pub sections: Vec<Section>
+    /// Time signatures after the first one, in bar order. Write them with `Form.change_time`.
+    pub times: Vec<TimeChange> = []
 }
 
 pub fn Form.new(grid: audio.BeatGrid) -> Form {
@@ -35,10 +48,46 @@ pub fn Form.meter(bpm: f64, beats_per_bar: u32) -> Form {
     Form.new(audio.BeatGrid { beats_per_bar, ..audio.BeatGrid.new(bpm) })
 }
 
+/// A form in any time signature, e.g. `Form.in_time(120.0, 7u32, 8u32)` for 7/8. A beat stays a quarter
+/// note everywhere, so `bpm` counts quarters and a bar of 7/8 holds 3.5 beats.
+pub fn Form.in_time(bpm: f64, count: u32, unit: u32) -> Form fails { Error } {
+    let f = Form.meter(bpm, 4u32)
+    f.change_time(1u32, count, unit)?
+    f
+}
+
+/// Changes the time signature from `bar` on. Do it before writing notes, ramps or holds, because they
+/// take their time from the bars as they are then.
+pub fn Form.change_time(mut f: Form, bar: u32, count: u32, unit: u32) fails { Error } {
+    if count == 0u32 || count > 64u32 || !(unit == 1u32 || unit == 2u32 || unit == 4u32 || unit == 8u32 || unit == 16u32 || unit == 32u32) {
+        fail err(ErrorKind.Music, "$count/$unit is not a time signature; use 1 to 64 over 1, 2, 4, 8, 16 or 32")
+    }
+    let last = f.times.len()
+    if bar == 0u32 || (last > 0 && f.times[last - 1].bar >= bar) { fail err(ErrorKind.Music, "time signatures must come in order, one per bar, from bar 1 on; bar $bar does not") }
+    f.times.push(TimeChange { bar, count, unit })
+}
+
+/// The time signature of `bar`.
+pub fn Form.time_at(f: Form, bar: u32) -> TimeChange {
+    let now = TimeChange { bar: 1u32, count: f.grid.beats_per_bar, unit: 4u32 }
+    for t in f.times { if t.bar <= bar { now = t } }
+    now
+}
+
+/// Quarter notes that `bar` holds; bar 0 holds the pickup.
+pub fn Form.bar_beats(f: Form, bar: u32) -> f64 { if bar == 0u32 { f.pickup_beats } else { f.time_at(bar).beats() } }
+
 /// Beats from the start of the piece to 1-based `bar` and `beat`. Bar 0 is the pickup.
 pub fn Form.beat_at(f: Form, bar: u32, beat: f64) -> f64 {
     if bar == 0u32 { return beat - 1.0 }
-    f.pickup_beats + (bar - 1u32).to_f64() * f.grid.beats_per_bar.to_f64() + beat - 1.0
+    let sum = f.pickup_beats
+    let now = TimeChange { bar: 1u32, count: f.grid.beats_per_bar, unit: 4u32 }
+    for t in f.times {
+        if t.bar >= bar { break }
+        sum += (t.bar - now.bar).to_f64() * now.beats()
+        now = t
+    }
+    sum + (bar - now.bar).to_f64() * now.beats() + beat - 1.0
 }
 
 pub fn Form.at_ns(f: Form, bar: u32, beat: f64) -> u64 { f.tempo.ns(f.beat_at(bar, beat)) }
@@ -116,4 +165,23 @@ test "form: a pickup shifts bar 1 and 3/4 bars hold three beats" {
     assert f.start_ns(a) == 1_000_000_000u64
     assert f.at_ns(2u32, 1.0) == 4_000_000_000u64
     assert f.duration_ns() == 7_000_000_000u64
+}
+
+test "form: odd and changing time signatures" {
+    let f = Form.in_time(60.0, 7u32, 8u32)?
+    f.change_time(3u32, 4u32, 4u32)?
+    f.change_time(4u32, 5u32, 16u32)?
+    let _ = f.push("A", 5u32)
+    assert f.beat_at(2u32, 1.0) == 3.5 && f.beat_at(3u32, 1.0) == 7.0 && f.beat_at(4u32, 1.0) == 11.0 && f.beat_at(5u32, 1.0) == 12.25
+    assert f.duration_ns() == 13_500_000_000u64
+    assert f.time_at(2u32).unit == 8u32 && f.time_at(3u32).count == 4u32
+    assert (try f.change_time(4u32, 3u32, 4u32)) is .Err(_)
+    assert (try f.change_time(6u32, 3u32, 5u32)) is .Err(_)
+    let p = Part.new()
+    p.write(f, 1, "C4:q D4:q E4:q. | C4:h+q+e | C4:w | C4:q+s | r:e+e+s")?
+    assert p.notes[4].at_ns == 7_000_000_000u64 && p.notes[5].at_ns == 11_000_000_000u64
+    assert (try p.write(f, 1, "C4:w")) is .Err(_)
+    let d = Part.new()
+    d.drum(f, BarSpan { first: 1u32, last: 3u32 }, Drum.Snare, "...x... | ...x... | ..x.")?
+    assert d.notes[0].at_ns == 1_500_000_000u64 && d.notes[2].at_ns == 9_000_000_000u64
 }

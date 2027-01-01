@@ -6,8 +6,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/assets/instruments"
 
+# `starter` holds the piano of `salamander` with four loudnesses instead of sixteen; `all` leaves it out.
 # name | GitHub repository | commit | size | paths to fetch
 PACKS=(
+  "starter|sfzinstruments/SalamanderGrandPiano|3382bf9496bba2486f5ab0de55a264d1dfc38404|190 MB|/Samples/*v3.flac /Samples/*v6.flac /Samples/*v10.flac /Samples/*v14.flac /Samples/rel* /Samples/harmL* /Samples/harmS* /Samples/pedal* /LICENSE /README.md"
   "salamander|sfzinstruments/SalamanderGrandPiano|3382bf9496bba2486f5ab0de55a264d1dfc38404|715 MB|/Samples/ /LICENSE /README.md"
   "virtuosity|sfzinstruments/virtuosity_drums|9f04cf9a734527edfbb0a4eee1f674e45bbf71bc|175 MB|/Samples/oh/ !/Samples/oh/snareoff/ !/Samples/oh/flatride/ /LICENSE /README.md"
   "doublebass|sfzinstruments/dsmolken.double-bass|c2985eb647109d2a8f30a70071e3e163339d7396|116 MB|/pizz/ !/pizz/noises/ /d_smolken_rubner_bass_pizz.sfz /LICENSE /readme.txt"
@@ -19,7 +21,7 @@ PACKS=(
 )
 
 usage() {
-  echo "usage: bloodsound samples [all|NAME...]"
+  echo "usage: bloodsound samples [all|NAME...]   (begin with: starter)"
   local pack name repo size
   for pack in "${PACKS[@]}"; do
     IFS='|' read -r name repo _ size _ <<<"$pack"
@@ -44,7 +46,10 @@ install_pack() {
   git -C "$tmp" config remote.origin.partialclonefilter blob:none
   git -C "$tmp" sparse-checkout init --no-cone
   # shellcheck disable=SC2086
+  # The paths hold patterns for Git, not for the shell.
+  set -f
   printf '%s\n' $paths | git -C "$tmp" sparse-checkout set --no-cone --stdin
+  set +f
   git -C "$tmp" fetch -q --depth 1 --filter=blob:none origin "$sha"
   git -C "$tmp" -c advice.detachedHead=false checkout -q "$sha"
   # The checkout is verified; its packed copy would double the disk use.
@@ -59,7 +64,7 @@ install_pack() {
 for want in "$@"; do
   found=0
   for pack in "${PACKS[@]}"; do
-    if [[ "$want" == all || "$want" == "${pack%%|*}" ]]; then install_pack "$pack"; found=1; fi
+    if [[ ( "$want" == all && "$pack" != starter* ) || "$want" == "${pack%%|*}" ]]; then install_pack "$pack"; found=1; fi
   done
   [[ $found == 1 ]] || { echo "bloodsound: no sample pack '$want'" >&2; usage >&2; exit 2; }
 done

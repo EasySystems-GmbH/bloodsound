@@ -22,4 +22,4 @@ Only CC0, public domain or CC BY, pinned to a commit in `scripts/install-samples
 
 ## Security
 
-Please do not report a vulnerability in a public issue. Use "Report a vulnerability" under the repository's Security tab.
+See [SECURITY.md](SECURITY.md). Please do not report a vulnerability in a public issue.

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Time signatures such as 7/8 and changes between them, in pieces and in `import`
+- `import` keeps the sustain pedal, grace notes, MusicXML drums, and plays repeats, endings, da capo and dal segno
+- `score` writes a piece as MusicXML or MIDI
+- `--headphones` renders every instrument around the head, also for `video`
+- `compare` puts two versions at the same loudness and names the differences
+- The recorded piano has key, damper and pedal noises and open strings that ring along; `*half` and `*up` in the notation. Piano pieces sound slightly different from 0.1.1
+- Women's choir, and both choirs on five vowels
+- A `starter` pack with a recorded piano in 190 MB
+- Windows, in Git Bash
+- `Part.pedal_ns` is now `Part.pedal`, and the instruments take the same marks
+
 ## 0.1.1 (2027-01-01)
 
 First public version. It replaces 0.1.0, which named the wrong copyright holder; the code is the same.

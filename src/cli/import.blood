@@ -70,19 +70,23 @@ priv fn decimals(x: f64) -> str { let text = "${std.f64.round(x * 1000.0) / 1000
 
 /// Writes the whole piece. What it cannot keep, it adds to `score.remarks`.
 pub fn import_source(mut score: bloodsound.ImportedScore, name: str) -> str fails { bloodsound.Error } {
-    let per = score.beats_per_bar.to_u64() * bloodsound.IMPORT_TICKS
     let end: u64 = 1
+    for t in score.tracks { for n in t.notes { end = std.num.max(end, n.at + n.len) } }
+    let written = score.bar_lines(end)?
+    end = 1
     let moved: u64 = 0
     let folded: u64 = 0
     for i in 0..score.tracks.len() {
         folded += score.tracks[i].fold()
-        moved += score.tracks[i].quantize()
+        // A score is exact; only what the notation cannot spell has to move.
+        let spelled = score.exact && !((try score.tracks[i].write(written.view_of())) is .Err(_))
+        if !spelled { moved += score.tracks[i].quantize() }
         for n in score.tracks[i].notes { end = std.num.max(end, n.at + n.len) }
     }
     if moved > 0 { score.remarks.push("$moved notes moved by more than 1/24 of a beat to fit the written grid.") }
     if folded > 0 { score.remarks.push("$folded notes outside C0 to C9 moved by an octave.") }
-    let bars = ((std.num.max(end, score.pickup + 1) - score.pickup + per - 1) / per).to_u32()
-    if bars > 2_000u32 { fail bloodsound.err(bloodsound.ErrorKind.Music, "the file is $bars bars long; the limit is 2000") }
+    let lines = score.bar_lines(end)?
+    let bars = lines.len() - 1
 
     let constants = ""
     let body = ""
@@ -95,12 +99,18 @@ pub fn import_source(mut score: bloodsound.ImportedScore, name: str) -> str fail
         while names.contains(bus) { bus = "$label $twin"; twin += 1 }
         names.push(bus.clone())
         let voices: Vec<str> = []
-        if t.drums { for half in t.as_kit() { for v in half.write(score.beats_per_bar, score.pickup, bars)? { voices.push(v.clone()) } } }
-        else { voices = t.write(score.beats_per_bar, score.pickup, bars)? }
+        if t.drums { for half in t.as_kit() { for v in half.write(lines.view_of())? { voices.push(v.clone()) } } }
+        else { voices = t.write(lines.view_of())? }
         let list: Vec<str> = []
         for v in 0..voices.len() {
             let id = "${shout(label)}_${i + 1}_${v + 1}"
             constants.push("priv const $id: str = r#\"\n${voices[v]}\n\"#\n\n")
+            list.push(id)
+        }
+        let pedal = if !t.drums && seat_for(t).is_none() { t.write_pedal(lines.view_of())? } else { "" }
+        if !pedal.is_empty() {
+            let id = "${shout(label)}_${i + 1}_PEDAL"
+            constants.push("priv const $id: str = r#\"\n$pedal\n\"#\n\n")
             list.push(id)
         }
         let start = if score.pickup > 0 { "0" } else { "1" }
@@ -110,7 +120,7 @@ pub fn import_source(mut score: bloodsound.ImportedScore, name: str) -> str fail
             continue
         }
         let .Some(seat) = seat_for(t) else {
-            body.push("        if recorded { mix.play_recorded(\"$bus\", part.notes.view_of(), bloodsound.grand_map(), part.pedal_ns.view_of(), on) }\n        else { mix.play(\"$bus\", part.notes.view_of(), bloodsound.Piano { pedal_ns: part.pedal_ns.clone() }, on) }\n")
+            body.push("        if recorded { mix.play_recorded(\"$bus\", part.notes.view_of(), bloodsound.grand_map(), part.pedal.view_of(), on) }\n        else { mix.play(\"$bus\", part.notes.view_of(), bloodsound.Piano { pedal: part.pedal.clone() }, on) }\n")
             continue
         }
         let options = "bloodsound.BusOptions { pan: ${seat.pan}, ..on }"
@@ -122,26 +132,47 @@ pub fn import_source(mut score: bloodsound.ImportedScore, name: str) -> str fail
     }
 
     let title = if score.title.is_empty() { name.clone() } else { score.title.clone() }
-    let tempo = tempo_lines(score, per)
+    let tempo = tempo_lines(score, lines.view_of())
     let out = "/// $title, imported. TODO: name composer and year, and make sure the music may be shared.\nnamespace bloodsound.$name\n\n"
     out.push("priv struct Imported { sound: str, bpm: f64, room: f64 }\n\n$constants")
     out.push("impl bloodsound.Composer for Imported {\n    fn bind(mut p: bloodsound.PieceParams) -> Imported fails { bloodsound.Error } {\n        Imported {\n            sound: bloodsound.sound_param(mut p)?\n")
     out.push("            bpm: p.float(bloodsound.FloatParam { name: \"bpm\", initial: ${decimals(tempo.0)}, min: 20.0, max: 400.0, help: \"Quarter notes per minute at the start\" })?\n")
     out.push("            room: p.float(bloodsound.FloatParam { name: \"room\", initial: 0.18, min: 0.0, max: 0.6, help: \"Reverb level\" })?\n        }\n    }\n\n")
-    out.push("    fn compose(c: Imported) -> bloodsound.Piece fails { bloodsound.Error } {\n        let form = bloodsound.Form.meter(c.bpm, ${score.beats_per_bar}u32)\n")
+    out.push("    fn compose(c: Imported) -> bloodsound.Piece fails { bloodsound.Error } {\n${time_lines(score, lines.view_of())}")
     if score.pickup > 0 { out.push("        form.pickup_beats = ${decimals(score.pickup.to_f64() / bloodsound.IMPORT_TICKS.to_f64())}\n") }
     out.push("        let _ = form.push(\"Music\", ${bars}u32)\n        // The last notes need a bar to ring out.\n        let _ = form.push(\"Ring out\", 1u32)\n${tempo.1}")
-    out.push("        let recorded = c.sound == \"recorded\"\n        // The sound ends shortly after the last note.\n        let mix = bloodsound.Mix.new(std.num.min(form.at_ns${place(end - score.pickup, per)} + 1_400_000_000, form.duration_ns()))\n        let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.8 } }\n$body")
+    out.push("        let recorded = c.sound == \"recorded\"\n        // The sound ends shortly after the last note.\n        let mix = bloodsound.Mix.new(std.num.min(form.at_ns${place(end, lines.view_of())} + 1_400_000_000, form.duration_ns()))\n        let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.8 } }\n$body")
     out.push("\n        bloodsound.Piece { title: \"$title\", form, mix, target: bloodsound.Target { lufs: -18.0 } }\n    }\n}\n\n")
     out.push("pub fn main() -> u8 {\n    provide { bloodsound.StudioHost } { bloodsound.run<Imported>(std.os.args()) }\n}\n")
     out
 }
 
-/// Ticks after the pickup as bar and beat.
-priv fn place(at: u64, per: u64) -> str { "(${at / per + 1}u32, ${decimals((at % per).to_f64() / bloodsound.IMPORT_TICKS.to_f64() + 1.0)})" }
+/// The bar that holds tick `at`, counted from 0 for the first full one.
+priv fn bar_at(at: u64, lines: [u64]) -> u64 {
+    let bar: u64 = 0
+    while bar + 1 < lines.len && lines[bar + 1] <= at { bar += 1 }
+    bar
+}
+
+/// A tick after the pickup as bar and beat.
+priv fn place(at: u64, lines: [u64]) -> str {
+    let bar = bar_at(at, lines)
+    "(${bar + 1}u32, ${decimals((at - std.num.min(lines[bar], at)).to_f64() / bloodsound.IMPORT_TICKS.to_f64() + 1.0)})"
+}
+
+/// The form with its time signatures.
+priv fn time_lines(score: bloodsound.ImportedScore, lines: [u64]) -> str {
+    let first = (4u32, 4u32)
+    for t in score.times { if t.0 <= lines[0] { first = (t.1, t.2) } }
+    let out = if first.1 == 4u32 { "        let form = bloodsound.Form.meter(c.bpm, ${first.0}u32)\n" } else { "        let form = bloodsound.Form.in_time(c.bpm, ${first.0}u32, ${first.1}u32)?\n" }
+    for t in score.times {
+        if t.0 > lines[0] && t.0 < lines[lines.len - 1] { out.push("        form.change_time(${bar_at(t.0, lines) + 1}u32, ${t.1}u32, ${t.2}u32)?\n") }
+    }
+    out
+}
 
 /// The opening tempo, and a line of code for each later change, at most one per beat.
-priv fn tempo_lines(score: bloodsound.ImportedScore, per: u64) -> (f64, str) {
+priv fn tempo_lines(score: bloodsound.ImportedScore, bars: [u64]) -> (f64, str) {
     let bpm: f64 = 120.0
     for t in score.tempos { if t.0 <= score.pickup { bpm = t.1 } }
     let lines = ""
@@ -152,9 +183,7 @@ priv fn tempo_lines(score: bloodsound.ImportedScore, per: u64) -> (f64, str) {
         let superseded = i + 1 < score.tempos.len() && score.tempos[i + 1].0 < at + bloodsound.IMPORT_TICKS
         if at < free || superseded || (next / now - 1.0).abs() < 0.01 { continue }
         // A change takes effect over the sixteenth before it.
-        let from = at - 24 - score.pickup
-        let to = at - score.pickup
-        lines.push("        form.ramp(${place(from, per)}, ${place(to, per)}, c.bpm * ${decimals(next / bpm)})\n")
+                lines.push("        form.ramp(${place(at - 24, bars)}, ${place(at, bars)}, c.bpm * ${decimals(next / bpm)})\n")
         now = next
         free = at + bloodsound.IMPORT_TICKS
     }
@@ -186,7 +215,7 @@ pub fn main() -> u8 {
 
 test "import: writes a piece with its pickup, tempo change, twins and drums" {
     let note: fn(u64, u64, u8) -> bloodsound.ImportedNote = { at, len, midi => bloodsound.ImportedNote { at, len, midi, vel: 0.62 } }
-    let score = bloodsound.ImportedScore { title: "Two", beats_per_bar: 3u32, pickup: 96, tempos: [(0u64, 90.0f64), (384u64, 45.0f64)], tracks: [
+    let score = bloodsound.ImportedScore { title: "Two", times: [(0u64, 3u32, 4u32), (384u64, 7u32, 8u32)], pickup: 96, tempos: [(0u64, 90.0f64), (384u64, 45.0f64)], tracks: [
         bloodsound.ImportedTrack { name: "Violin", program: 40u8, notes: [note(0, 96, 60u8), note(96, 288, 64u8)] }
         bloodsound.ImportedTrack { name: "Violin", program: 40u8, notes: [note(96, 288, 67u8)] }
         bloodsound.ImportedTrack { name: "", drums: true, notes: [note(96, 10, 36u8), note(192, 10, 42u8)] }
@@ -194,5 +223,6 @@ test "import: writes a piece with its pickup, tempo change, twins and drums" {
     let text = import_source(mut score, "two")?
     assert text.contains("mf C4:q | E4:h. |") && text.contains("form.pickup_beats = 1.0") && text.contains("initial: 90.0")
     assert text.contains("form.ramp((1u32, 3.75), (2u32, 1.0), c.bpm * 0.5)")
+    assert text.contains("Form.meter(c.bpm, 3u32)") && !text.contains("change_time")
     assert text.contains("\"Violin 2\"") && text.contains("DRUMS_3_2") && text.contains("jazz_kit_map")
 }

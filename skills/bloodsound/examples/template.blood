@@ -21,8 +21,8 @@ impl bloodsound.Composer for Song {
         left.write(form, 1, "p * C3:h G3:h | * F2:h * G2:h | * C3:h * G2:h | * [C2 C3]:w | r:w")?
 
         let mix = bloodsound.Mix.new(form.duration_ns())
-        mix.play("right", right.notes.view_of(), bloodsound.Piano { pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions {})
-        mix.play("left", left.notes.view_of(), bloodsound.Piano { pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions {})
+        mix.play("right", right.notes.view_of(), bloodsound.Piano { pedal: left.pedal.clone() }, bloodsound.BusOptions {})
+        mix.play("left", left.notes.view_of(), bloodsound.Piano { pedal: left.pedal.clone() }, bloodsound.BusOptions {})
         bloodsound.Piece { title: "PIECE_NAME", form, mix, target: bloodsound.Target { lufs: -18.0 } }
     }
 }

@@ -1,0 +1,134 @@
+/// Choirs on any vowel. The pack holds one man singing "ah"; a vowel is the shape of the throat and mouth,
+/// so a filter takes his resonances (formants) out and puts others in, for each note at its own pitch.
+/// Women are the same recordings, higher, with the formants of a shorter throat.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum SungVowel { Ah, Oh, Oo, Eh, Ee }
+
+/// The resonances a recording has and the ones it should get, in Hz.
+@derive(Copy)
+pub struct VoiceShape {
+    pub from: [f64; 4]
+    pub to: [f64; 4]
+}
+
+/// The recorded singer, measured over all 23 notes.
+priv const RECORDED: [f64; 4] = [620.0, 1080.0, 2580.0, 3530.0]
+priv const WIDTHS: [f64; 4] = [100.0, 120.0, 170.0, 220.0]
+
+priv fn men_on(v: SungVowel) -> [f64; 4] {
+    match v {
+        .Ah => RECORDED
+        .Oh => [430.0, 780.0, 2500.0, 3450.0]
+        .Oo => [320.0, 680.0, 2450.0, 3400.0]
+        .Eh => [450.0, 1750.0, 2520.0, 3450.0]
+        .Ee => [290.0, 2050.0, 2700.0, 3450.0]
+    }
+}
+
+priv fn women_on(v: SungVowel) -> [f64; 4] {
+    match v {
+        .Ah => [780.0, 1200.0, 2900.0, 3900.0]
+        .Oh => [480.0, 860.0, 2850.0, 3850.0]
+        .Oo => [360.0, 760.0, 2750.0, 3800.0]
+        .Eh => [480.0, 2050.0, 2900.0, 3900.0]
+        .Ee => [340.0, 2400.0, 3000.0, 3900.0]
+    }
+}
+
+/// The same men's choir on another vowel.
+pub fn mens_choir_on(v: SungVowel) -> SampleMap {
+    let map = mens_choir_map()
+    if v != SungVowel.Ah { map.voice = .Some(VoiceShape { from: RECORDED, to: men_on(v) }) }
+    map
+}
+
+/// Women's choir, best from G3 to E5: reshaped from the recorded man, as the pack holds no woman. Give it
+/// `ensemble` notes like the men.
+pub fn womens_choir_on(v: SungVowel) -> SampleMap {
+    let map = mens_choir_map()
+    let men = std.mem.take(mut map.zones)
+    // Each key borrows the recordings of the men an octave below, or the nearest there are.
+    for z in men {
+        if z.root.to_u64() + 12 < 52 { continue }
+        let up = z.clone()
+        up.root = z.root + 12u8
+        up.key_lo = up.root
+        up.key_hi = if z.root == 66u8 { 127u8 } else { up.root }
+        // Recordings keep their own pitch, which now lies an octave further from the key.
+        for i in 0..up.layers[0].shifts.len() { up.layers[0].shifts[i] -= 12.0 }
+        map.zones.push(up)
+    }
+    map.zones[0].key_lo = 0u8
+    map.voice = .Some(VoiceShape { from: RECORDED, to: women_on(v) })
+    map
+}
+
+/// One resonance moved elsewhere: zeros on the old one, poles on the new one, both channels.
+@derive(Copy)
+struct Reshape { b1: f64, b2: f64, a1: f64, a2: f64, g: f64, xl1: f64, xl2: f64, yl1: f64, yl2: f64, xr1: f64, xr2: f64, yr1: f64, yr2: f64 }
+
+/// The filters for a note played `step` times as fast as it was recorded, sounding at `f0`.
+fn VoiceShape.filters(v: VoiceShape, step: f64, f0: f64) -> Vec<Reshape> {
+    let out: Vec<Reshape> = []
+    for k in 0..4 {
+        // Singers open the mouth when the note climbs past the first resonance.
+        let goal = if k == 0 { std.num.max(v.to[0], f0 * 1.05) } else if k == 1 { std.num.max(v.to[1], f0 * 1.6) } else { v.to[k] }
+        let old = v.from[k] * step
+        if old > 20_000.0 || goal > 20_000.0 { continue }
+        let rz = std.f64.exp(-std.f64.PI * WIDTHS[k] * step / audio.SR_F64)
+        let rp = std.f64.exp(-std.f64.PI * WIDTHS[k] / audio.SR_F64)
+        let b1 = -2.0 * rz * std.f64.cos(std.f64.TAU * old / audio.SR_F64)
+        let b2 = rz * rz
+        let a1 = -2.0 * rp * std.f64.cos(std.f64.TAU * goal / audio.SR_F64)
+        let a2 = rp * rp
+        out.push(Reshape { b1, b2, a1, a2, g: (1.0 + a1 + a2) / (1.0 + b1 + b2), xl1: 0.0, xl2: 0.0, yl1: 0.0, yl2: 0.0, xr1: 0.0, xr2: 0.0, yr1: 0.0, yr2: 0.0 })
+    }
+    out
+}
+
+fn reshape(mut all: Vec<Reshape>, l: f32, r: f32) -> (f32, f32) {
+    let a = l.to_f64()
+    let b = r.to_f64()
+    for k in 0..all.len() {
+        let f = all[k]
+        let ya = f.g * (a + f.b1 * f.xl1 + f.b2 * f.xl2) - f.a1 * f.yl1 - f.a2 * f.yl2
+        let yb = f.g * (b + f.b1 * f.xr1 + f.b2 * f.xr2) - f.a1 * f.yr1 - f.a2 * f.yr2
+        all[k] = Reshape { xl2: f.xl1, xl1: a, yl2: f.yl1, yl1: ya, xr2: f.xr1, xr1: b, yr2: f.yr1, yr1: yb, ..f }
+        a = ya
+        b = yb
+    }
+    (a.to_f32(), b.to_f32())
+}
+
+/// Response of the filters at `hz`, in dB.
+priv fn shape_db(all: [Reshape], hz: f64) -> f64 {
+    let w = std.f64.TAU * hz / audio.SR_F64
+    let sum: f64 = 0.0
+    for f in all {
+        let nr = 1.0 + f.b1 * std.f64.cos(w) + f.b2 * std.f64.cos(2.0 * w)
+        let ni = f.b1 * std.f64.sin(w) + f.b2 * std.f64.sin(2.0 * w)
+        let dr = 1.0 + f.a1 * std.f64.cos(w) + f.a2 * std.f64.cos(2.0 * w)
+        let di = f.a1 * std.f64.sin(w) + f.a2 * std.f64.sin(2.0 * w)
+        sum += 10.0 * std.f64.log10(f.g * f.g * (nr * nr + ni * ni) / (dr * dr + di * di))
+    }
+    sum
+}
+
+test "voice: a vowel lifts its own resonances and removes the recorded ones" {
+    let ee = VoiceShape { from: RECORDED, to: men_on(SungVowel.Ee) }.filters(1.0, 130.0)
+    assert shape_db(ee.view_of(), 290.0) > shape_db(ee.view_of(), 620.0) + 15.0
+    assert shape_db(ee.view_of(), 2_050.0) > shape_db(ee.view_of(), 1_080.0) + 15.0
+    // An octave up, the recorded resonance sits an octave higher before it is taken out.
+    let she = VoiceShape { from: RECORDED, to: women_on(SungVowel.Ah) }.filters(2.0, 262.0)
+    assert shape_db(she.view_of(), 780.0) > shape_db(she.view_of(), 1_240.0) + 6.0
+}
+
+test "voice: women sing the written pitch from recordings below it" {
+    let n = Note { at_ns: 0, dur_ns: 2_000_000_000, midi: 64.0, vel: 0.62 }
+    let .Some(u) = womens_choir_on(SungVowel.Oo).uses([n], [])[0].clone() else { assert false; return }
+    let .Some(man) = mens_choir_map().uses([Note { midi: 52.0, ..n }], [])[0].clone() else { assert false; return }
+    assert u.file == man.file && (u.step / man.step - 2.0).abs() < 0.0001
+    assert mens_choir_on(SungVowel.Ah).voice.is_none()
+}

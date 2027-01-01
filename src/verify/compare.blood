@@ -1,0 +1,124 @@
+/// Two versions side by side at the same loudness, because the louder one always seems better.
+namespace bloodsound
+
+/// Where two versions differ most, in dB over the quieter one.
+pub struct Contrast { pub start_ms: u64, pub band: str, pub change_db: f32 }
+
+pub struct Comparison {
+    /// Loudness as delivered.
+    pub lufs_a: f32
+    pub lufs_b: f32
+    /// Gain that brings each one to the quieter of the two; one of them is `0`.
+    pub gain_a_db: f32
+    pub gain_b_db: f32
+    /// Tone of the matched versions.
+    pub tone_a: Tone
+    pub tone_b: Tone
+    /// Level of what remains when one is subtracted from the other, against the music. `.None` when the
+    /// lengths differ by more than a second, so there is nothing to line up.
+    pub rest_db: Option<f32>
+    pub contrasts: Vec<Contrast>
+    pub seconds_a: f64
+    pub seconds_b: f64
+}
+
+/// Seconds measured at a time when looking for differences.
+priv const WINDOW_S: u64 = 4
+
+priv fn loudness(b: audio.Buffer) -> f32 {
+    let l = audio.measure_lufs(b.samples.view_of(), b.sample_rate).integrated_lufs
+    // Too short for a loudness: its level has to do.
+    if l > -69.0 { l } else { Tone.measure(b, 0, b.frames()).rms_db }
+}
+
+priv fn scaled(b: audio.Buffer, gain_db: f32) -> audio.Buffer {
+    let out = b.clone()
+    let g = audio.db_to_lin(gain_db)
+    for i in 0..out.samples.len() { out.samples[i] *= g }
+    out
+}
+
+/// Measures two 48 kHz versions against each other.
+pub fn compare(a: audio.Buffer, b: audio.Buffer) -> Comparison {
+    let la = loudness(a)
+    let lb = loudness(b)
+    let goal = std.num.min(la, lb)
+    let c = Comparison {
+        lufs_a: la, lufs_b: lb, gain_a_db: goal - la, gain_b_db: goal - lb, rest_db: .None, contrasts: []
+        tone_a: Tone.measure(a, 0, 0), tone_b: Tone.measure(b, 0, 0)
+        seconds_a: a.frames().to_f64() / audio.SR_F64, seconds_b: b.frames().to_f64() / audio.SR_F64
+    }
+    let ma = scaled(a, c.gain_a_db)
+    let mb = scaled(b, c.gain_b_db)
+    c.tone_a = Tone.measure(ma, 0, ma.frames())
+    c.tone_b = Tone.measure(mb, 0, mb.frames())
+    if (c.seconds_a - c.seconds_b).abs() > 1.0 { return c }
+    let n = std.num.min(ma.frames(), mb.frames())
+    let rest = audio.Buffer.silent(audio.SR, n)
+    for i in 0..n * 2 { rest.samples[i] = ma.samples[i] - mb.samples[i] }
+    c.rest_db = .Some(std.num.max(Tone.measure(rest, 0, n).rms_db - c.tone_a.rms_db, -120.0))
+    let hop = WINDOW_S * audio.SR.to_u64()
+    for k in 0..(n + hop - 1) / hop {
+        let x = Tone.measure(ma, k * hop, std.num.min((k + 1) * hop, n))
+        let y = Tone.measure(mb, k * hop, std.num.min((k + 1) * hop, n))
+        for (band, p, q) in [("low", x.low_db, y.low_db), ("mid", x.mid_db, y.mid_db), ("high", x.high_db, y.high_db)] {
+            // Differences far below the music are not worth a look.
+            if std.num.max(p, q) < std.num.max(x.rms_db, y.rms_db) - 40.0 || (q - p).abs() < 1.0 { continue }
+            c.contrasts.push(Contrast { start_ms: k * WINDOW_S * 1000, band: band.clone(), change_db: q - p })
+        }
+    }
+    c.contrasts.sort_by { (x: Contrast, y: Contrast) -> Ordering => (y.change_db.abs() * 1000.0).to_u64().cmp((x.change_db.abs() * 1000.0).to_u64()) }
+    c.contrasts.truncate(5)
+    c
+}
+
+/// Both versions at the same loudness.
+pub fn Comparison.matched(c: Comparison, a: audio.Buffer, b: audio.Buffer) -> (audio.Buffer, audio.Buffer) { (scaled(a, c.gain_a_db), scaled(b, c.gain_b_db)) }
+
+/// One running piece that changes between two matched versions every `seconds`, beginning with `a`.
+pub fn alternate(a: audio.Buffer, b: audio.Buffer, seconds: f64) -> audio.Buffer {
+    let n = std.num.min(a.frames(), b.frames())
+    let out = audio.Buffer.silent(audio.SR, n)
+    let hop = std.num.max((seconds * audio.SR_F64).to_u64(), 4_800)
+    let blend: f32 = 0.0
+    for i in 0..n {
+        let goal: f32 = if (i / hop) % 2 == 0 { 0.0 } else { 1.0 }
+        // 20 ms from one to the other.
+        blend += std.num.clamp(goal - blend, -1.0 / 960.0, 1.0 / 960.0)
+        for e in 0..2 { out.samples[i * 2 + e] = a.samples[i * 2 + e] * (1.0 - blend) + b.samples[i * 2 + e] * blend }
+    }
+    out
+}
+
+priv fn signed(x: f32) -> str { "${if x > 0.0 { "+" } else { "" }}${audio.fmt_fixed(x, 1u32)}" }
+
+pub fn Comparison.to_text(c: Comparison) -> str {
+    let out = "A  ${audio.fmt_fixed(c.lufs_a, 1u32)} LUFS, turned ${signed(c.gain_a_db)} dB\nB  ${audio.fmt_fixed(c.lufs_b, 1u32)} LUFS, turned ${signed(c.gain_b_db)} dB\n"
+    out.push("at equal loudness, B against A:  low ${signed(c.tone_b.low_db - c.tone_a.low_db)}  mid ${signed(c.tone_b.mid_db - c.tone_a.mid_db)}  high ${signed(c.tone_b.high_db - c.tone_a.high_db)} dB\n")
+    match c.rest_db {
+        .Some(r) => out.push(if r <= -90.0 { "the two are the same sound" } else { "the difference lies ${audio.fmt_fixed(-r, 1u32)} dB below the music" })
+        .None => out.push("lengths differ: ${clock((c.seconds_a * 1000.0).to_u64())} and ${clock((c.seconds_b * 1000.0).to_u64())}, so only the whole is compared")
+    }
+    for x in c.contrasts { out.push("\n  ${clock(x.start_ms)}  ${x.band} ${signed(x.change_db)} dB") }
+    out
+}
+
+test "compare: loudness is matched and the change is named" {
+    let a = audio.Buffer.silent(audio.SR, 480_000)
+    let b = audio.Buffer.silent(audio.SR, 480_000)
+    for i in 0..480_000 {
+        let t = i.to_f64() * std.f64.TAU / 48_000.0
+        let x = 0.1 * std.f64.sin(t * 500.0)
+        let bright = if i >= 192_000 && i < 384_000 { 0.03 * std.f64.sin(t * 8_000.0) } else { 0.0 }
+        for e in 0..2 { a.samples[i * 2 + e] = x.to_f32(); b.samples[i * 2 + e] = ((x + bright) * 2.0).to_f32() }
+    }
+    let c = compare(a, b)
+    assert c.gain_a_db == 0.0 && c.gain_b_db < -5.5 && c.gain_b_db > -7.0
+    assert c.contrasts.len() > 0 && c.contrasts[0].start_ms == 4_000 && c.contrasts[0].band == "high" && c.contrasts[0].change_db > 3.0
+    let (ma, mb) = c.matched(a, b)
+    assert (loudness(ma) - loudness(mb)).abs() < 0.05
+    let same = compare(a, a)
+    assert same.contrasts.is_empty() && same.to_text().contains("the same sound")
+    let turns = alternate(a, mb, 2.0)
+    assert turns.samples[2 * 50_001] == ma.samples[2 * 50_001] && (turns.samples[2 * 150_001] - mb.samples[2 * 150_001]).abs() < 0.00001
+}

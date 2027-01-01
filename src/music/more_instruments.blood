@@ -17,7 +17,7 @@ pub fn harp_map() -> SampleMap {
         // The harp was tuned a little flat.
         all.push([SampleLayer { vel_hi: 127u8, takes: ["Strings/Harp/KSHarp_$n.wav"], shifts: [-0.09f64] }])
     }
-    SampleMap { pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), evened: true, release_s: 1.6 }
+    SampleMap { program: 46u8, pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), evened: true, release_s: 1.6 }
 }
 
 /// Church organ manual, C2 to C7. Velocities up to mf play quiet stops, louder ones the full organ.
@@ -38,7 +38,7 @@ priv fn organ_zones(quiet: str, first: u64, loud: str, count: u64) -> SampleMap 
             SampleLayer { vel_hi: 127u8, takes: ["Keys/Organ/Loud/Rode_${loud}_${if l < 10 { "0" } else { "" }}$l.wav"] }
         ])
     }
-    SampleMap { pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), sustained: true, attack_s: 0.05, release_s: 0.7 }
+    SampleMap { program: 19u8, pack: "orchestra2", zones: spread_zones(roots.view_of(), all.view_of()), sustained: true, attack_s: 0.05, release_s: 0.7 }
 }
 
 /// Minor thirds from Db2 up, four loudnesses, `turns` takes each. `below` lowers the named octave.
@@ -63,7 +63,7 @@ priv fn string_zones(folder: str, marks: [str; 4], turns: u64, count: u64, below
 /// Electric guitar with flatwound strings, straight from the pickups, C#2 to D6. Add `Fx.drive` and a
 /// `low_pass_hz` near 4500 for an amplifier.
 pub fn electric_guitar_map() -> SampleMap {
-    SampleMap { pack: "guitar", zones: string_zones("notes", ["p", "mp", "mf", "f"], 3, 17, 0u8), evened: true, release_s: 0.12 }
+    SampleMap { program: 26u8, pack: "guitar", zones: string_zones("notes", ["p", "mp", "mf", "f"], 3, 17, 0u8), evened: true, release_s: 0.12 }
 }
 
 /// Jazz bass guitar with roundwound strings, C#1 to D#4.
@@ -73,7 +73,7 @@ pub fn bass_guitar_map() -> SampleMap {
     zones[0].layers[3].shifts = Vec.filled(4, 0.30)
     zones[1].layers[3].shifts = Vec.filled(4, 0.22)
     zones[1].tuned = 0.18
-    SampleMap { pack: "bassguitar", zones: move zones, evened: true, release_s: 0.10 }
+    SampleMap { program: 33u8, pack: "bassguitar", zones: move zones, evened: true, release_s: 0.10 }
 }
 
 /// Men's choir on "ah", best from D2 to E4: one recorded singer. Give it `ensemble` notes, and each
@@ -99,7 +99,7 @@ pub fn mens_choir_map() -> SampleMap {
         let k = key.to_u8()
         zones.push(SampleZone { key_lo: if key == 36 { 0u8 } else { k }, key_hi: if key == 66 { 127u8 } else { k }, root: k, layers: [SampleLayer { vel_hi: 127u8, takes, shifts }] })
     }
-    SampleMap { pack: "voice", zones, sustained: true, attack_s: 0.12, release_s: 0.35 }
+    SampleMap { program: 52u8, pack: "voice", zones, sustained: true, attack_s: 0.12, release_s: 0.35 }
 }
 
 /// Every note sung or bowed by `voices` players who are never quite together or quite in tune.

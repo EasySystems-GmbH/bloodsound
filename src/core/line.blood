@@ -44,6 +44,24 @@ pub enum Voicing {
     Power
 }
 
+/// What the sustain pedal does.
+@derive(Copy, Eq, Show)
+pub enum PedalMove {
+    /// Up and straight down again: everything released before falls silent. Also the first press.
+    Change
+    /// Halfway up and down again: the treble is damped, the bass rings on, softer.
+    Half
+    /// Up, and up it stays until the next `Change`.
+    Lift
+}
+
+/// A pedal movement at one instant. From the first `Change` on the pedal is down.
+@derive(Copy, Eq, Show)
+pub struct PedalMark {
+    pub at_ns: u64
+    pub what: PedalMove = PedalMove.Change
+}
+
 pub struct Line {
     pub key: audio.Key
     pub groove: audio.Groove

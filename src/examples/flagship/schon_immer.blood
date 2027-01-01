@@ -85,11 +85,11 @@ impl bloodsound.Composer for Always {
         left.write(form, 49, "p $SEED_LEFT | pp * [C2 G2 C3]:w~ | [C2 G2 C3]:w")?
         right.humanize(7.0, 0.03, 11)
         left.humanize(7.0, 0.03, 12)
-        let pedal = left.pedal_ns.view_of()
+        let pedal = left.pedal.view_of()
         for (name, notes, gain_db) in [("piano right", right.notes.clone(), 0.0f32), ("piano left", left.notes.clone(), -1.0f32)] {
             let on = bloodsound.BusOptions { fx, gain_db, place: .Some(bloodsound.Place { angle: 0.0, spread: 26.0 }) }
             if recorded { mix.play_recorded(name, notes.view_of(), bloodsound.grand_map(), pedal, on) }
-            else { mix.play(name, notes.view_of(), bloodsound.Piano { pedal_ns: pedal.to_vec() }, bloodsound.BusOptions { gain_db: gain_db + 13.0, ..on }) }
+            else { mix.play(name, notes.view_of(), bloodsound.Piano { pedal: pedal.to_vec() }, bloodsound.BusOptions { gain_db: gain_db + 13.0, ..on }) }
         }
 
         let low_ask = tune(ASK, "mp", "mf", -1i32)

@@ -30,7 +30,6 @@ pub fn Part.drum(mut p: Part, form: Form, span: BarSpan, drum: Drum, pattern: st
     for b in 0..bars.len() {
         if bars[b].is_empty() || bars[b].len() > 96 { fail err(ErrorKind.Music, "$drum pattern, bar ${b + 1}: needs 1..96 characters") }
     }
-    let meter = form.grid.beats_per_bar.to_f64()
     for bar in span.first..span.last + 1u32 {
         let text = bars[(bar - span.first).to_u64() % bars.len()].clone()
         for i in 0..text.len() {
@@ -39,7 +38,7 @@ pub fn Part.drum(mut p: Part, form: Form, span: BarSpan, drum: Drum, pattern: st
                 fail err(ErrorKind.Music, "$drum pattern '$text': bad character at step ${i + 1}; use x, X, o and .")
             }
             if vel == 0.0 { continue }
-            let at = form.at_ns(bar, 1.0 + meter * i.to_f64() / text.len().to_f64())
+            let at = form.at_ns(bar, 1.0 + form.bar_beats(bar) * i.to_f64() / text.len().to_f64())
             p.notes.push(Note { at_ns: at, dur_ns: 60_000_000, midi: drum.midi().to_f32(), vel })
         }
     }

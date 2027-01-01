@@ -1,0 +1,15 @@
+name: Idea
+description: An instrument, an effect, a piece or a feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to make, and what is missing for it?
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Music or recordings
+      description: For a tune, its composer and year. For recordings, a link and the license (CC0, public domain or CC BY).

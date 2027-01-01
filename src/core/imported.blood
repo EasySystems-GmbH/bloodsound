@@ -20,18 +20,44 @@ pub struct ImportedTrack {
     pub program: u8 = 0
     pub drums: bool = false
     pub notes: Vec<ImportedNote> = []
+    /// Pedal movements: tick, and whether the pedal goes down.
+    pub pedal: Vec<(u64, bool)> = []
 }
 
 pub struct ImportedScore {
     pub title: str = ""
-    pub beats_per_bar: u32 = 4
+    /// Time signatures: the tick of their bar line, count and unit. None means 4/4.
+    pub times: Vec<(u64, u32, u32)> = []
     /// Length of an opening bar that is not full.
     pub pickup: u64 = 0
     /// Instants and quarter notes per minute, in time order.
     pub tempos: Vec<(u64, f64)> = []
     pub tracks: Vec<ImportedTrack> = []
+    /// Ticks under a fermata.
+    pub holds: Vec<u64> = []
+    /// Set when the notes lie exactly where they were written, so they need no grid.
+    pub exact: bool = false
     /// What could not be kept, for the person importing.
     pub remarks: Vec<str> = []
+}
+
+/// Start of bar 1, of every further bar up to the one that holds `end`, and of the bar after it.
+/// Fails when a time signature changes inside a bar.
+pub fn ImportedScore.bar_lines(s: ImportedScore, end: u64) -> Vec<u64> fails { Error } {
+    let out: Vec<u64> = [s.pickup]
+    let per = 4 * IMPORT_TICKS
+    let next: u64 = 0
+    while out.len() < 2 || out[out.len() - 1] < end {
+        let at = out[out.len() - 1]
+        while next < s.times.len() && s.times[next].0 <= at {
+            if s.times[next].0 < at && next > 0 { fail err(ErrorKind.Music, "the time signature changes inside bar ${out.len() - 1}") }
+            per = s.times[next].1.to_u64() * 4 * IMPORT_TICKS / s.times[next].2.to_u64()
+            next += 1
+        }
+        if per == 0 || out.len() > 2_001 { fail err(ErrorKind.Music, "the file is longer than the limit of 2000 bars") }
+        out.push(at + per)
+    }
+    out
 }
 
 /// Spelled value, longest first, for lengths one symbol can hold.
@@ -74,7 +100,7 @@ pub fn ImportedTrack.quantize(mut t: ImportedTrack) -> u64 {
         let to = snap(end, best[end / IMPORT_TICKS])
         if apart(at, n.at) > 4 { moved += 1 }
         t.notes[i].at = at
-        t.notes[i].len = std.num.max(to, at + 12) - at
+        t.notes[i].len = std.num.max(to, at + best[at / IMPORT_TICKS]) - at
     }
     moved
 }
@@ -126,16 +152,16 @@ pub fn ImportedTrack.as_kit(t: ImportedTrack) -> Vec<ImportedTrack> {
 priv fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
 
 /// The mark nearest to `vel`. `now` stays unless another one fits clearly better.
-priv fn dynamic_word(vel: f32, now: str) -> str {
+fn dynamic_word(vel: f32, now: str) -> str {
     if dynamic_vel(now) is .Some(v) { if (v - vel).abs() < 0.09 { return now.clone() } }
     if vel < 0.32 { "pp" } else if vel < 0.44 { "p" } else if vel < 0.56 { "mp" } else if vel < 0.70 { "mf" } else if vel < 0.86 { "f" } else { "ff" }
 }
 
 /// Notes that start and end together.
-priv struct Chord { at: u64, len: u64, keys: Vec<u8>, vel: f32, stroke: Stroke }
+struct Chord { at: u64, len: u64, keys: Vec<u8>, vel: f32, stroke: Stroke }
 
 /// Sorts a track into voices in which nothing overlaps.
-priv fn voices_of(t: ImportedTrack) -> Vec<Vec<Chord>> {
+fn voices_of(t: ImportedTrack) -> Vec<Vec<Chord>> {
     let notes = t.notes.clone()
     notes.sort_by { (a: ImportedNote, b: ImportedNote) -> Ordering => (a.at * 100_000 + a.len).cmp(b.at * 100_000 + b.len) }
     let chords: Vec<Chord> = []
@@ -166,17 +192,16 @@ priv fn voices_of(t: ImportedTrack) -> Vec<Vec<Chord>> {
 }
 
 /// The track as notation, one text per voice, each starting at bar `1`, or at bar `0` with a pickup.
-/// `bars` counts full bars. Fails on a length that the notation cannot spell.
-pub fn ImportedTrack.write(t: ImportedTrack, beats_per_bar: u32, pickup: u64, bars: u32) -> Vec<str> fails { Error } {
+/// `lines` come from `ImportedScore.bar_lines`. Fails on a length that the notation cannot spell.
+pub fn ImportedTrack.write(t: ImportedTrack, lines: [u64]) -> Vec<str> fails { Error } {
     let out: Vec<str> = []
-    let per = beats_per_bar.to_u64() * IMPORT_TICKS
-    let total = pickup + bars.to_u64() * per
+    let total = lines[lines.len - 1]
     for voice in voices_of(t) {
         let text = ""
         let now: u64 = 0
         let word = ""
         for c in voice {
-            write_span(mut text, "r", "", now, c.at - std.num.min(now, c.at), pickup, per)?
+            write_span(mut text, "r", "", now, c.at - std.num.min(now, c.at), lines)?
             let wanted = dynamic_word(c.vel, word)
             if wanted != word { text.push("$wanted "); word = wanted }
             let names: Vec<str> = []
@@ -184,21 +209,51 @@ pub fn ImportedTrack.write(t: ImportedTrack, beats_per_bar: u32, pickup: u64, ba
             keys.sort()
             for k in keys { names.push(pitch_name(k)) }
             let head = if names.len() == 1 { names[0].clone() } else { "[${std.text.join(names, " ")}]" }
-            write_span(mut text, head, if c.stroke == Stroke.Short { "'" } else { "" }, c.at, c.len, pickup, per)?
+            write_span(mut text, head, if c.stroke == Stroke.Short { "'" } else { "" }, c.at, c.len, lines)?
             now = c.at + c.len
         }
-        write_span(mut text, "r", "", now, total - std.num.min(now, total), pickup, per)?
+        write_span(mut text, "r", "", now, total - std.num.min(now, total), lines)?
         out.push(text.trim())
     }
     out
 }
 
+/// The pedal as notation: rests with `*` and `*up` between them, on sixteenths. Empty without a pedal.
+/// A pedal that is down again within a beat was only changed.
+pub fn ImportedTrack.write_pedal(t: ImportedTrack, lines: [u64]) -> str fails { Error } {
+    let total = lines[lines.len - 1]
+    let marks: Vec<(u64, str)> = []
+    let down = false
+    for i in 0..t.pedal.len() {
+        let (tick, press) = t.pedal[i]
+        if press == down { continue }
+        down = press
+        let at = std.num.min(snap(tick, 24), total)
+        let again = press && marks.len() > 0 && marks[marks.len() - 1].1 == "*up" && at - std.num.min(marks[marks.len() - 1].0, at) < IMPORT_TICKS
+        if again { let held = marks[marks.len() - 1].0; marks[marks.len() - 1] = (held, "*") } else { marks.push((at, if press { "*" } else { "*up" })) }
+    }
+    if marks.is_empty() { return "" }
+    let text = ""
+    let now: u64 = 0
+    for (at, mark) in marks {
+        if at < now || at >= total { continue }
+        write_span(mut text, "r", "", now, at - now, lines)?
+        text.push("$mark ")
+        now = at
+    }
+    write_span(mut text, "r", "", now, total - now, lines)?
+    text.trim()
+}
+
 /// Writes one note or rest from tick `at`, cut at bar lines and tied across them.
-priv fn write_span(mut text: str, head: str, mark: str, at: u64, len: u64, pickup: u64, per: u64) fails { Error } {
+priv fn write_span(mut text: str, head: str, mark: str, at: u64, len: u64, lines: [u64]) fails { Error } {
     let now = at
     let left = len
     while left > 0 {
-        let line = if now < pickup { pickup } else { pickup + ((now - pickup) / per + 1) * per }
+        let bar: u64 = 0
+        while bar < lines.len && lines[bar] <= now { bar += 1 }
+        if bar == lines.len { fail err(ErrorKind.Music, "a note lies past the last bar") }
+        let line = lines[bar]
         let here = std.num.min(left, line - now)
         let .Some(value) = spell_ticks(here) else { fail err(ErrorKind.Music, "a length of $here/96 quarter notes cannot be written") }
         let tie = if head != "r" && here < left { "~" } else { "" }
@@ -206,7 +261,6 @@ priv fn write_span(mut text: str, head: str, mark: str, at: u64, len: u64, picku
         now += here
         left -= here
         if now == line {
-            let bar = if line < pickup + per { 0 } else { (line - pickup) / per }
             // Four bars a line, so that people can find their way.
             text.push(if bar > 0 && bar % 4 == 0 { "|\n" } else { "| " })
         }
@@ -222,7 +276,7 @@ test "import: lengths, grids, voices and bar lines" {
         ImportedNote { at: 0, len: 288, midi: 48u8, vel: 0.4 }
     ] }
     let _ = t.quantize()
-    let voices = t.write(3u32, 0, 2u32)?
+    let voices = t.write([0u64, 288u64, 576u64])?
     assert voices == ["mf C4:q D4:e3 E4:e3 F4:e3 ff [G4 C5]:q~ | [G4 C5]:q r:h |", "p C3:h. | r:h. |"]
     let form = Form.meter(120.0, 3u32)
     let _ = form.push("A", 2u32)
