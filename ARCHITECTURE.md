@@ -13,9 +13,9 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 | Batch | Owns | May use |
 |---|---|---|
 | `src/core` | Errors, parameters, `Tempo`, `Form`, written notation (`Part`), drum patterns, step patterns (`Line`) | `pkg/audio` |
-| `src/music` | `Instrument` and the instruments, effects, `Mix`, `Piece` | core |
+| `src/music` | `Instrument` and the instruments, sample maps, effects, `Mix`, `Piece` | core |
 | `src/verify` | Findings and the verdict, the note listing, the sound picture | core, music |
-| `src/host` | WAV and PNG files, the shared command line | everything above |
+| `src/host` | WAV and PNG files, loading recordings, the shared command line | everything above |
 | `src/cli`, `src/examples` | Executables | everything above |
 
 `tools/` holds `catalog` and uses only the standard library. Blood's package file declares the batches; `./scripts/bloodsound dag` fails if an earlier one uses a later one.
@@ -36,8 +36,10 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 | `Loop` | As `Song`; tails wrap onto the start so the seam is continuous |
 | `Effect` | True-peak ceiling only, because loudness is not meaningful for short hits |
 
-The piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
+Recorded instruments work in two steps, because a piece may not touch files. `Mix.play_recorded` orders a bus with a `SampleMap`: which recording answers which key and velocity. The host then reads just the recordings those notes need, decodes them (`decode_flac` is in core) and fills the bus. Takes alternate on repeated notes, each starts at its measured onset, and keys between two recordings are resampled by at most a few semitones.
+
+The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
 
 ## What is not modelled
 
-The piano has no sympathetic resonance between keys, no half-pedalling, and repeated notes do not reuse a string that is still sounding. There are no recorded samples. There is no MIDI or MusicXML import.
+The piano has no sympathetic resonance between keys, no half-pedalling, and repeated notes do not reuse a string that is still sounding. The recorded piano has no release or resonance samples yet. There is no MIDI or MusicXML import.

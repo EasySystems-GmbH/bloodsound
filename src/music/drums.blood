@@ -40,7 +40,7 @@ priv fn choke_frame(notes: [Note], n: Note, end: u64) -> u64 {
     let at = end
     for other in notes {
         let m = other.midi.to_u8()
-        if (m == Drum.OpenHat.midi() || m == Drum.ClosedHat.midi()) && other.at_ns > n.at_ns {
+        if (m == Drum.OpenHat.midi() || m == Drum.ClosedHat.midi() || m == Drum.PedalHat.midi()) && other.at_ns > n.at_ns {
             at = std.num.min(at, audio.ns_to_frame(other.at_ns, audio.SR))
         }
     }

@@ -17,6 +17,8 @@ Read [skills/bloodsound/SKILL.md](skills/bloodsound/SKILL.md) before composing a
 
 - **Blood only.** The studio, its tools and the pieces are written in Blood. Shell is for the wrapper and the installer.
 - **A piece is a pure value.** No clock, no network, no unseeded randomness. The same source and parameters give the same samples.
+- **Record the acoustic, compute the electronic.** Piano, bass, strings and drums play from recordings when a pack exists. Models are the fallback for machines without the packs.
+- **Check a pack's license before adding it.** Only CC0, public domain or CC BY. Pin the commit in `scripts/install-samples.sh` and credit it in `THIRD-PARTY-NOTICES.md`.
 - **Silence is the default.** Do not add hiss, drones or beds to fill space.
 - **Master once.** `Piece.bounce` does it. Buses stay unmastered; set balance with `gain_db`.
 - **Errors, not guesses.** A bar with the wrong number of beats or an unknown character fails and names the bar. Never pad it silently.

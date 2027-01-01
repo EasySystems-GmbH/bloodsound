@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Download recorded instruments into assets/instruments/, which Git ignores. Each pack is a pinned
+# commit, and Git checks every file against its hash. Licenses: THIRD-PARTY-NOTICES.md.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEST="$ROOT/assets/instruments"
+
+# name | GitHub repository | commit | size | paths to fetch
+PACKS=(
+  "salamander|sfzinstruments/SalamanderGrandPiano|3382bf9496bba2486f5ab0de55a264d1dfc38404|715 MB|/Samples/ /LICENSE /README.md"
+  "virtuosity|sfzinstruments/virtuosity_drums|9f04cf9a734527edfbb0a4eee1f674e45bbf71bc|175 MB|/Samples/oh/ !/Samples/oh/snareoff/ !/Samples/oh/flatride/ /LICENSE /README.md"
+  "doublebass|sfzinstruments/dsmolken.double-bass|c2985eb647109d2a8f30a70071e3e163339d7396|116 MB|/pizz/ !/pizz/noises/ /d_smolken_rubner_bass_pizz.sfz /LICENSE /readme.txt"
+)
+
+usage() {
+  echo "usage: bloodsound samples [all|NAME...]"
+  local pack name repo size
+  for pack in "${PACKS[@]}"; do
+    IFS='|' read -r name repo _ size _ <<<"$pack"
+    if [[ -f "$DEST/$name/.commit" ]]; then size="installed"; fi
+    printf '  %-12s %-44s %s\n' "$name" "$repo" "$size"
+  done
+}
+
+install_pack() {
+  local name repo sha size paths dir
+  IFS='|' read -r name repo sha size paths <<<"$1"
+  dir="$DEST/$name"
+  if [[ "$(cat "$dir/.commit" 2>/dev/null || true)" == "$sha" ]]; then echo "$name is ready"; return; fi
+  echo "fetching $name ($size) from github.com/$repo"
+  local tmp="$DEST/.partial-$name"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  git -C "$tmp" init -q
+  git -C "$tmp" remote add origin "https://github.com/$repo.git"
+  git -C "$tmp" config core.autocrlf false
+  git -C "$tmp" config remote.origin.promisor true
+  git -C "$tmp" config remote.origin.partialclonefilter blob:none
+  git -C "$tmp" sparse-checkout init --no-cone
+  # shellcheck disable=SC2086
+  printf '%s\n' $paths | git -C "$tmp" sparse-checkout set --no-cone --stdin
+  git -C "$tmp" fetch -q --depth 1 --filter=blob:none origin "$sha"
+  git -C "$tmp" -c advice.detachedHead=false checkout -q "$sha"
+  # The checkout is verified; its packed copy would double the disk use.
+  rm -rf "$tmp/.git"
+  echo "$sha" > "$tmp/.commit"
+  rm -rf "$dir"
+  mv "$tmp" "$dir"
+  echo "$name is ready"
+}
+
+[[ $# -gt 0 ]] || { usage; exit 0; }
+for want in "$@"; do
+  found=0
+  for pack in "${PACKS[@]}"; do
+    if [[ "$want" == all || "$want" == "${pack%%|*}" ]]; then install_pack "$pack"; found=1; fi
+  done
+  [[ $found == 1 ]] || { echo "bloodsound: no sample pack '$want'" >&2; usage >&2; exit 2; }
+done

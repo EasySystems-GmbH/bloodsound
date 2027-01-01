@@ -33,14 +33,14 @@ pub fn write_png(path: str, img: image.Image) needs { std.sys.Fs } fails { Error
     write_file(path, move bytes)?
 }
 
-/// Reads a WAV and brings it to 48 kHz stereo.
-pub fn read_wav(path: str) -> audio.Buffer needs { std.sys.Fs } fails { Error } {
+/// Reads a WAV or FLAC file and brings it to 48 kHz stereo.
+pub fn read_audio(path: str) -> audio.Buffer needs { std.sys.Fs } fails { Error } {
     let bytes = try { std.sys.Fs.read(path)? } catch {
         std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot read '$path'")
     }
-    let src = try { audio.decode_wav(bytes.view_of())? } catch {
+    let src = if path.ends_with(".flac") { decode_flac(bytes.view_of(), std.u64.MAX)? } else { try { audio.decode_wav(bytes.view_of())? } catch {
         audio.Error { .. } => fail err(ErrorKind.Audio, "'$path' is not a WAV this studio can decode")
-    }
+    } }
     if src.sample_rate == audio.SR { return src }
     let ns = audio.frame_to_ns(src.frames(), src.sample_rate)
     let tr = audio.sfx.Track.new(ns, audio.SR)

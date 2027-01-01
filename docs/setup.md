@@ -12,7 +12,20 @@ This downloads the Blood release pinned in `scripts/BLOOD_SHA`, checks its SHA-2
 | Linux, x86-64 and arm64 | Supported by the installer; checked in CI on x86-64 |
 | macOS on Intel, Windows | No pinned toolchain. On Windows use WSL |
 
-Optional tools:
+## Recorded instruments
+
+```sh
+./scripts/bloodsound samples                # list packs and sizes
+./scripts/bloodsound samples salamander     # grand piano, 715 MB
+./scripts/bloodsound samples all            # piano, drums and bass, about 1 GB
+```
+
+Each pack is a pinned Git commit, so Git checks every file. They go to `assets/instruments/`, which Git ignores; delete a folder there to free the space. Installing needs up to twice the size of a pack for a moment. Licenses are in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
+
+Pieces that use recordings exit with code 3 when a pack is missing. `check` then tests their modelled version instead, which is what CI does.
+
+## Optional tools
+
 
 - `ffmpeg` writes `.mp3`, `.m4a` and `.flac`. WAV needs nothing.
 - `afplay` (part of macOS) or `ffplay` plays a piece with `./scripts/bloodsound play`.

@@ -35,11 +35,11 @@ impl bloodsound.Composer for NightLoop {
         let duck = c.duck.to_f32()
         let bass = bloodsound.Line.new(groove, key)
         bass.arpeggio(all, chords.view_of(), 1u32, "1~.1..1~..1.5~8.", bloodsound.LaneOptions { octave: 2 })?
-        mix.play("bass", bass.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, bloodsound.BusOptions { gain_db: -3.0, duck_db: duck })
+        mix.play("bass", bass.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, bloodsound.BusOptions { gain_db: -3.0, duck_db: -duck })
 
         let pad = bloodsound.Line.new(groove, key)
         pad.chords(all, chords.view_of(), bloodsound.ChordOptions { octave: 3 })
-        mix.play("pad", pad.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pad() }, bloodsound.BusOptions { gain_db: -7.0, duck_db: duck, fx: bloodsound.Fx { high_pass_hz: .Some(180.0), reverb_mix: 0.25 } })
+        mix.play("pad", pad.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pad() }, bloodsound.BusOptions { gain_db: -7.0, duck_db: -duck, fx: bloodsound.Fx { high_pass_hz: .Some(180.0), reverb_mix: 0.25 } })
 
         let pluck = bloodsound.Line.new(groove, key)
         pluck.arpeggio(a, chords.view_of(), 1u32, "1..3..5...8.5...", bloodsound.LaneOptions { octave: 4 })?

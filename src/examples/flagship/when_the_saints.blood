@@ -1,8 +1,7 @@
 /// When the Saints Go Marching In, for grand piano, bass and drums. Traditional; arranged in F major, swing.
 namespace bloodsound.when_the_saints
 
-@derive(Copy)
-priv struct Saints { bpm: f64, drums: f64, room: f64 }
+priv struct Saints { sound: str, bpm: f64, drums: f64, room: f64 }
 
 priv const TUNE: str =
     "C5:w | r:q F4:q A4:q Bb4:q | C5:w | r:q F4:q A4:q Bb4:q | C5:h A4:h | F4:h A4:h | G4:w | r:q A4:q A4:q G4:q | F4:h. F4:q | A4:h C5:q C5:q | C5:q. Bb4:e Bb4:h | r:h A4:q Bb4:q | C5:h A4:h | F4:h G4:h | F4:w | r:q F4:q' A4:q' Bb4:q'"
@@ -22,6 +21,7 @@ priv const WALK: str =
 impl bloodsound.Composer for Saints {
     fn bind(mut p: bloodsound.PieceParams) -> Saints fails { bloodsound.Error } {
         Saints {
+            sound: bloodsound.sound_param(mut p)?
             bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 176.0, min: 90.0, max: 240.0, help: "Quarter notes per minute" })?
             drums: p.float(bloodsound.FloatParam { name: "drums", initial: 0.0, min: -18.0, max: 9.0, unit: "dB", help: "Drum level" })?
             room: p.float(bloodsound.FloatParam { name: "room", initial: 0.10, min: 0.0, max: 0.5, help: "Reverb level" })?
@@ -52,7 +52,7 @@ impl bloodsound.Composer for Saints {
         let kit = bloodsound.Part.new()
         kit.drum(form, intro, bloodsound.Drum.Snare, "X.oo.xo.oX.o | x.oo.xo.oX.o | X.oo.xo.oX.o | X..x.xX.....")?
         kit.drum(form, intro, bloodsound.Drum.Kick, "x.....x..... | x.....x..x.. | x.....x..... | x.....X.....")?
-        kit.drum(form, first, bloodsound.Drum.ClosedHat, "...x.....x..")?
+        kit.drum(form, first, bloodsound.Drum.PedalHat, "...x.....x..")?
         kit.drum(form, first, bloodsound.Drum.Kick, "x.....x.....")?
         kit.drum(form, first, bloodsound.Drum.Snare, "...o.o...o.. | ...o.o...x.o | ...o.o...o.. | ...o.o.o.x.x")?
         kit.drum(form, first, bloodsound.Drum.Ride, "x..o..x..o.o")?
@@ -62,7 +62,7 @@ impl bloodsound.Composer for Saints {
         kit.drum(form, fill, bloodsound.Drum.LowTom, ".........xxX")?
         let body = bloodsound.BarSpan { first: shout.first, last: shout.last - 2u32 }
         kit.drum(form, body, bloodsound.Drum.Ride, "x..x.xx..x.x")?
-        kit.drum(form, body, bloodsound.Drum.ClosedHat, "...x.....x..")?
+        kit.drum(form, body, bloodsound.Drum.PedalHat, "...x.....x..")?
         kit.drum(form, body, bloodsound.Drum.Snare, "...x....oX.. | ...x.o...X.o | ...x....oX.. | ...x.oo.oX.x")?
         kit.drum(form, body, bloodsound.Drum.Kick, "x.....x..... | x.....x....x")?
         kit.drum(form, body, bloodsound.Drum.Crash, "X........... | ............ | ............ | ............ | ............ | ............ | ............ | ............")?
@@ -74,10 +74,20 @@ impl bloodsound.Composer for Saints {
 
         let room = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.1 }
         let mix = bloodsound.Mix.new(form.duration_ns())
-        mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: 0.75 }, bloodsound.BusOptions { fx: room, gain_db: 5.0 })
-        mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: 0.55 }, bloodsound.BusOptions { fx: room, gain_db: 2.0, pan: -0.15 })
-        mix.play("bass", bass.notes.view_of(), bloodsound.PluckedString { damping: 0.42, bright: 0.30, pick_pos: 0.40 }, bloodsound.BusOptions { gain_db: -2.5, fx: bloodsound.Fx { low_pass_hz: .Some(2600.0) } })
-        mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { fx: room, gain_db: -7.0 + c.drums.to_f32() })
+        let on_piano = bloodsound.BusOptions { fx: room, width: 0.75, gain_db: -2.0 }
+        let on_bass = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.04 }, gain_db: 1.5 }
+        let on_drums = bloodsound.BusOptions { fx: room, gain_db: 9.0 + c.drums.to_f32() }
+        if c.sound == "recorded" {
+            mix.play_recorded("right", right.notes.view_of(), bloodsound.grand_map(), [], on_piano)
+            mix.play_recorded("left", left.notes.view_of(), bloodsound.grand_map(), [], on_piano)
+            mix.play_recorded("bass", bass.notes.view_of(), bloodsound.double_bass_map(), [], on_bass)
+            mix.play_recorded("drums", kit.notes.view_of(), bloodsound.jazz_kit_map(), [], on_drums)
+        } else {
+            mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: 0.75 }, bloodsound.BusOptions { gain_db: 5.0, ..on_piano })
+            mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: 0.55 }, bloodsound.BusOptions { gain_db: 2.0, ..on_piano })
+            mix.play("bass", bass.notes.view_of(), bloodsound.PluckedString { damping: 0.42, bright: 0.30, pick_pos: 0.40 }, bloodsound.BusOptions { gain_db: -2.5, ..on_bass })
+            mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { gain_db: -7.0 + c.drums.to_f32(), ..on_drums })
+        }
         bloodsound.Piece { title: "When the Saints", form, mix, target: bloodsound.Target { lufs: -16.0 } }
     }
 }

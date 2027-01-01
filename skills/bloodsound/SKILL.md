@@ -5,7 +5,7 @@ description: Compose, arrange, render and check music and sound effects in Blood
 
 # bloodsound
 
-Run commands from the repository root. Run `./scripts/bloodsound setup` once.
+Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 1 GB; ask the person before downloading).
 
 ## From a request to a piece
 
@@ -48,12 +48,15 @@ Set ramps and holds **before** writing parts: notes take their time when written
 
 | Sound | Use |
 |---|---|
-| Piano | `Piano { bright, hammer, sustain, pedal_ns }` |
+| Grand piano, recorded | `mix.play_recorded("right", notes, grand_map(), pedal, options)` |
+| Double bass, recorded | `double_bass_map()`, C1 to A3, pedal `[]` |
+| Jazz drums, recorded | `jazz_kit_map()` with a part written by `part.drum` |
+| Piano, modelled | `Piano { bright, hammer, sustain, pedal_ns }` |
 | Guitar, harp, bass strings | `PluckedString { damping, bright, pick_pos }` |
 | Bells, wood, glass | `Mallet { material, bright }` |
 | Voices | `Choir { vowel, attack_ms, release_ms }` |
 | Synth | `Synth { patch: patch_bass() }`, also `patch_pad`, `patch_pluck`, `patch_lead`, `patch_supersaw` |
-| Acoustic drums | `part.drum(form, span, Drum.Snare, "....x.......x...")`, then `DrumKit { tune, ring, wires, bright }` |
+| Drums, modelled | `part.drum(form, span, Drum.Snare, "....x.......x...")`, then `DrumKit { tune, ring, wires, bright }` |
 | Electronic drums | `mix.score(groove, key)`, then `score.drums(...)` and `mix.insert_score` |
 | Sound effects | `mix.track()`, then `tap`, `chime`, `sweep`, and `mix.insert_track` |
 | Your own | Implement `Instrument`; see [references/instruments.md](references/instruments.md) |
@@ -67,7 +70,9 @@ Set ramps and holds **before** writing parts: notes take their time when written
 | `masked_bus` or `silent_bus` | Raise its `gain_db`, or lower what covers it |
 | Muddy low end | Keep chords above C3; `Fx { high_pass_hz: .Some(160.0) }` on pads |
 | Mechanical | Different dynamics per phrase, a ramp into the last bar, then `humanize` |
-| Harsh or dull piano | `bright` down or up in steps of 0.15 |
+| Sounds electric | Use the recorded maps; the models are a fallback |
+| Recorded drums too quiet | They keep their natural level: start at `gain_db: 9.0` |
+| Harsh or dull modelled piano | `bright` down or up in steps of 0.15 |
 | One hand hides the other | `--only right` and `--only left` to compare, then change `gain_db` |
 
 ## Try before you edit

@@ -108,13 +108,13 @@ pub fn inspect(piece: Piece, master: audio.Buffer) -> Verdict {
             tone: Tone.measure(master, audio.ns_to_frame(from, audio.SR), audio.ns_to_frame(to, audio.SR))
         })
     }
-    check_signal(mut v, piece)
+    check_signal(mut v, piece, master)
     check_buses(mut v)
     check_arrangement(mut v, piece, master, frames)
     v
 }
 
-priv fn check_signal(mut v: Verdict, piece: Piece) {
+priv fn check_signal(mut v: Verdict, piece: Piece, master: audio.Buffer) {
     let qa = v.qa
     let t = piece.target
     let whole = "master"
@@ -131,8 +131,9 @@ priv fn check_signal(mut v: Verdict, piece: Piece) {
     if qa.clipped_samples > 0 {
         v.findings.push(finding(.Error, "clipping", whole, "${qa.clipped_samples} clipped samples", "lower the hottest bus"))
     }
-    if qa.click_count > 0 && !(piece.kind is .Effect) {
-        v.findings.push(finding(.Error, "clicks", whole, "${qa.click_count} sample discontinuities", "solo buses with --only to find it; lengthen an attack or a fade"))
+    let clicks = click_count(piece, master, qa.click_count)
+    if clicks > 0 && !(piece.kind is .Effect) {
+        v.findings.push(finding(.Error, "clicks", whole, "$clicks sample discontinuities", "solo buses with --only to find it; lengthen an attack or a fade"))
     }
     if qa.dc_offset >= 0.005 {
         v.findings.push(finding(.Error, "dc_offset", whole, "DC ${audio.fmt_fixed(qa.dc_offset, 4u32)}", "set Fx.high_pass_hz to 20..30 on the offending bus"))
@@ -278,6 +279,36 @@ pub fn Verdict.to_json(v: Verdict) -> str {
         title: v.title.clone(), clean: v.clean(), findings
         sections: readings(v.sections), buses: readings(v.buses), qa: v.qa.to_json()
     })
+}
+
+/// Clicks in the master. With recorded drums in the mix, the other buses are measured on their own at
+/// the level they have in the master.
+priv fn click_count(piece: Piece, master: audio.Buffer, all: u64) -> u64 {
+    let calm = piece.mix.clone()
+    calm.buses.retain { (b: Bus) -> bool => !b.struck }
+    if all == 0 || calm.buses.len() == piece.mix.buses.len() { return all }
+    let rest = calm.sum()
+    let whole = piece.mix.sum()
+    let gain = std.f32.sqrt(mean_square(master) / std.num.max(mean_square(whole), 1.0e-12))
+    for i in 0..rest.samples.len() { rest.samples[i] *= gain }
+    audio.analyze_qa(rest, piece.target.lufs, 100.0, 0.0).click_count
+}
+
+priv fn mean_square(b: audio.Buffer) -> f32 {
+    let sum: f64 = 0.0
+    for x in b.samples { sum += x.to_f64() * x.to_f64() }
+    (sum / std.num.max(b.samples.len(), 1).to_f64()).to_f32()
+}
+
+test "verdict: a step is a click, unless it is in the recorded drums" {
+    for struck in [false, true] {
+        let p = tone_piece(440.0, 4, PieceKind.Song)
+        let hit = audio.Buffer.silent(audio.SR, 192_000)
+        for i in 60_000..60_001 { hit.samples[i * 2] = 0.9; hit.samples[i * 2 + 1] = 0.9 }
+        p.mix.insert("hit", move hit, BusOptions {})
+        p.mix.buses[1].struck = struck
+        assert has_rule(inspect(p, p.mix.sum()), "clicks") == !struck
+    }
 }
 
 priv fn tone_piece(hz: f64, seconds: u64, kind: PieceKind) -> Piece {

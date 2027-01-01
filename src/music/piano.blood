@@ -30,7 +30,7 @@ impl Instrument for Piano {
 }
 
 /// Where the damper falls: at key release, or at the next pedal change when the pedal is down.
-priv fn pedalled_off(release_ns: u64, pedal_ns: [u64], end_ns: u64) -> u64 {
+fn pedalled_off(release_ns: u64, pedal_ns: [u64], end_ns: u64) -> u64 {
     if pedal_ns.len == 0 || release_ns < pedal_ns[0] { return release_ns }
     for p in pedal_ns { if p >= release_ns { return p } }
     end_ns

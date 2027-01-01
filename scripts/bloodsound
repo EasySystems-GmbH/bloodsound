@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HERE="$PWD"
+export BLOODSOUND_HOME="$ROOT"
 BLOOD_SHA="$(tr -d '[:space:]' < "$ROOT/scripts/BLOOD_SHA")"
 BLOOD="$ROOT/.toolchain/blood-0.0.30-${BLOOD_SHA:0:9}/bin/blood"
 
@@ -12,6 +13,7 @@ usage() {
 usage: bloodsound <command>
 
   setup                      install the pinned Blood toolchain and packages
+  samples [all|NAME...]      list or download the recorded instruments
   list                       list the pieces
   catalog <words>            search instruments, effects and helpers by name or contract
   verify <piece> [flags]     build, measure, print findings; exits 1 unless CLEAN
@@ -21,7 +23,7 @@ usage: bloodsound <command>
   notes <piece>              print every written note with bar, beat, pitch and velocity
   params <piece>             list the controls --set accepts
   stems <piece> [DIR]        write one WAV per bus
-  inspect <file.wav>         measure any WAV, e.g. a reference track
+  inspect <file>             measure any WAV or FLAC, e.g. a reference track
   new <name>                 start a piece from the template
   check                      type-check, lint, test and verify every piece
   test | lint | dag          one of those on its own
@@ -111,7 +113,14 @@ check() {
   while read -r src; do
     name="$(basename "$src" .blood)"
     echo "== $name"
-    run_piece "$name" --verify || failed=1
+    local status=0
+    run_piece "$name" --verify || status=$?
+    if [[ $status == 3 ]]; then
+      echo "recordings not installed; checking the modelled sound instead"
+      status=0
+      run_piece "$name" --verify --set sound=modelled || status=$?
+    fi
+    [[ $status == 0 ]] || failed=1
   done < <(pieces)
   [[ $failed == 0 ]] || die "at least one piece is not CLEAN"
 }
@@ -126,6 +135,7 @@ new_piece() {
 
 command="${1:-help}"; [[ $# -gt 0 ]] && shift
 case "$command" in
+  samples) exec "$ROOT/scripts/install-samples.sh" "$@" ;;
   setup) exec "$ROOT/scripts/install-toolchain.sh" "$@" ;;
   list)
     pieces | while read -r f; do printf '%-24s %s\n' "$(basename "$f" .blood)" "$(sed -n '1s|^/// ||p' "$ROOT/$f")"; done ;;

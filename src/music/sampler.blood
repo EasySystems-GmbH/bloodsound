@@ -1,0 +1,243 @@
+/// Recorded instruments. A `SampleMap` says which recording answers which key and velocity; the host
+/// loads just the recordings a part needs and hands back a `Sampler` that plays like any instrument.
+namespace bloodsound
+
+/// Recordings of one loudness, played in turn so repeated notes differ.
+pub struct SampleLayer {
+    /// Highest MIDI velocity this layer answers.
+    pub vel_hi: u8
+    pub takes: Vec<str>
+}
+
+pub struct SampleZone {
+    pub key_lo: u8
+    pub key_hi: u8
+    /// The key that was recorded.
+    pub root: u8
+    /// Quietest first.
+    pub layers: Vec<SampleLayer>
+    pub gain_db: f32 = 0.0
+}
+
+pub struct SampleMap {
+    /// Pack folder below `assets/instruments`.
+    pub pack: str
+    pub zones: Vec<SampleZone>
+    /// Seconds to fall silent after a key is released.
+    pub release_s: f32 = 0.3
+    /// Drums: ignore note lengths and pitch.
+    pub one_shot: bool = false
+    /// Keys that silence each other, such as the strokes of a hi-hat.
+    pub choke: Vec<u8> = []
+}
+
+/// One loaded recording.
+pub struct Clip {
+    pub file: str
+    pub audio: audio.Buffer
+    /// Where the sound starts, past the recorded silence.
+    pub onset: u64
+}
+
+pub struct Sampler {
+    pub map: SampleMap
+    pub clips: Vec<Clip>
+    /// Pedal changes, as for `Piano`.
+    pub pedal_ns: Vec<u64> = []
+}
+
+priv fn even_layer(i: u64, count: u64) -> u8 { ((i + 1) * 127 / count).to_u8() }
+
+priv const PITCH_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+/// Yamaha C5 grand, recorded in minor thirds at sixteen velocities (Salamander, CC BY 3.0).
+pub fn grand_map() -> SampleMap {
+    let bounds: [u8; 16] = [26u8, 34u8, 36u8, 43u8, 46u8, 50u8, 56u8, 64u8, 72u8, 80u8, 88u8, 96u8, 104u8, 112u8, 120u8, 127u8]
+    let zones: Vec<SampleZone> = []
+    for z in 0..30 {
+        let root = 21 + z * 3
+        let name = "${PITCH_NAMES[root % 12]}${root / 12 - 1}"
+        let layers: Vec<SampleLayer> = []
+        for v in 0..16 { layers.push(SampleLayer { vel_hi: bounds[v], takes: ["Samples/${name}v${v + 1}.flac"] }) }
+        zones.push(SampleZone {
+            key_lo: if z == 0 { 0u8 } else { (root - 1).to_u8() }, key_hi: if z == 29 { 127u8 } else { (root + 1).to_u8() }
+            root: root.to_u8(), layers
+        })
+    }
+    SampleMap { pack: "salamander", zones, release_s: 0.35 }
+}
+
+/// Plucked 1958 double bass, C1 to A3, three velocities and up to four takes (D. Smolken, CC0).
+pub fn double_bass_map() -> SampleMap {
+    let roots: [(str, u8); 11] = [
+        ("c1", 24u8), ("eb1", 27u8), ("g1", 31u8), ("bb1", 34u8), ("d2", 38u8), ("f2", 41u8)
+        ("a2", 45u8), ("c3", 48u8), ("e3", 52u8), ("g3", 55u8), ("a3", 57u8)
+    ]
+    let zones: Vec<SampleZone> = []
+    for z in 0..roots.len() {
+        let (name, root) = roots[z]
+        let layers: Vec<SampleLayer> = []
+        for (mark, vel_hi) in [("p", 58u8), ("m", 90u8), ("f", 127u8)] {
+            let takes: Vec<str> = []
+            for t in ["a", "b", "c", "d"] {
+                // Never recorded.
+                let gap = (name == "bb1" && mark == "m" && (t == "c" || t == "d")) || (name == "e3" && mark == "p" && t == "d")
+                if !gap { takes.push("pizz/pizz_${name}_$mark$t.wav") }
+            }
+            layers.push(SampleLayer { vel_hi, takes })
+        }
+        let key_lo = if z == 0 { 0u8 } else { let (_, below) = roots[z - 1]; (below + root) / 2u8 + 1u8 }
+        let key_hi = if z + 1 == roots.len() { 127u8 } else { let (_, above) = roots[z + 1]; (root + above) / 2u8 }
+        zones.push(SampleZone { key_lo, key_hi, root, layers })
+    }
+    SampleMap { pack: "doublebass", zones, release_s: 0.22 }
+}
+
+/// Jazz kit played with sticks, heard from the overhead microphones (Virtuosity Drums, CC0).
+pub fn jazz_kit_map() -> SampleMap {
+    let zones: Vec<SampleZone> = []
+    let parts: [(Drum, str, u64, u64); 10] = [
+        (Drum.Kick, "kick/oh_kick_snon", 4, 4), (Drum.Rim, "snare/oh_snare_crossstick", 16, 0)
+        (Drum.Snare, "snare/oh_snare_center", 36, 0), (Drum.ClosedHat, "hh/oh_hh_closed", 4, 4)
+        (Drum.PedalHat, "hh/oh_hh_pedal", 3, 4), (Drum.OpenHat, "hh/oh_hh_open", 4, 3)
+        (Drum.LowTom, "ltom/oh_ltom_center", 16, 0), (Drum.HighTom, "htom/oh_htom_center", 16, 0)
+        (Drum.Crash, "crash/oh_crash_crash", 3, 4), (Drum.Ride, "ride/oh_ride_ride", 3, 4)
+    ]
+    for (drum, stem, loudnesses, turns) in parts {
+        let layers: Vec<SampleLayer> = []
+        for v in 0..loudnesses {
+            let takes: Vec<str> = []
+            if turns == 0 { takes.push("Samples/oh/${stem}_vl${v + 1}.flac") }
+            for t in 0..turns { takes.push("Samples/oh/${stem}_vl${v + 1}_rr${t + 1}.flac") }
+            layers.push(SampleLayer { vel_hi: even_layer(v, loudnesses), takes })
+        }
+        // The overheads hang over the cymbals, far from the bass drum.
+        let gain_db: f32 = match drum { .Kick => 11.0, .Ride => -6.0, .Crash => -3.0, _ => 0.0 }
+        zones.push(SampleZone { key_lo: drum.midi(), key_hi: drum.midi(), root: drum.midi(), layers, gain_db })
+    }
+    SampleMap { pack: "virtuosity", zones, one_shot: true, choke: [42u8, 44u8, 46u8] }
+}
+
+/// What one note needs: a file, how fast to play it and how long it sounds.
+pub struct SampleUse {
+    pub file: str
+    pub step: f64
+    pub gain: f32
+    /// Output frames from the strike to the release, and to silence.
+    pub held: u64
+    pub sounding: u64
+}
+
+priv const WHOLE_CLIP: u64 = 48_000 * 60
+
+/// Resolves every note of a part, in order. `.None` means no zone covers the key.
+pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Option<SampleUse>> {
+    let out: Vec<Option<SampleUse>> = []
+    let turns: Vec<u64> = Vec.filled(128, 0)
+    for n in notes {
+        let key = std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()
+        let vel = std.num.clamp(n.vel * 127.0 + 0.5, 1.0, 127.0).to_u8()
+        let found: Option<SampleUse> = .None
+        for z in m.zones {
+            if key < z.key_lo || key > z.key_hi { continue }
+            for l in z.layers {
+                if vel > l.vel_hi || l.takes.is_empty() { continue }
+                let turn = turns[key.to_u64()]
+                turns[key.to_u64()] += 1
+                let held = if m.one_shot { choke_after(m, notes, n, key) } else {
+                    audio.ns_to_frame(pedalled_off(n.at_ns + n.dur_ns, pedal_ns, n.at_ns + 30_000_000_000) - n.at_ns, audio.SR)
+                }
+                let fade = if m.one_shot { 480u64 } else { (m.release_s.to_f64() * audio.SR_F64).to_u64() }
+                found = Option.Some(SampleUse {
+                    file: l.takes[turn % l.takes.len()].clone()
+                    step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64()) / 12.0) }
+                    gain: audio.db_to_lin(z.gain_db), held, sounding: held + fade
+                })
+                break
+            }
+            break
+        }
+        out.push(move found)
+    }
+    out
+}
+
+priv fn choke_after(m: SampleMap, notes: [Note], n: Note, key: u8) -> u64 {
+    if !has_key(m.choke.view_of(), key) { return WHOLE_CLIP }
+    let held = WHOLE_CLIP
+    for other in notes {
+        if other.at_ns > n.at_ns && has_key(m.choke.view_of(), (other.midi + 0.5).to_u8()) {
+            held = std.num.min(held, audio.ns_to_frame(other.at_ns - n.at_ns, audio.SR))
+        }
+    }
+    held
+}
+
+priv fn has_key(keys: [u8], key: u8) -> bool {
+    for k in keys { if k == key { return true } }
+    false
+}
+
+/// First frame louder than 3 % of the peak, less 2 ms, so every take speaks on the beat.
+pub fn sound_onset(b: audio.Buffer) -> u64 {
+    let peak: f32 = 0.0
+    for x in b.samples { peak = std.num.max(peak, x.abs()) }
+    for i in 0..b.frames() {
+        if std.num.max(b.samples[i * 2].abs(), b.samples[i * 2 + 1].abs()) > peak * 0.03 { return i - std.num.min(i, 96) }
+    }
+    0
+}
+
+/// Declares the shared `sound` control: `recorded` needs the sample packs, `modelled` does not.
+pub fn sound_param(mut p: PieceParams) -> str fails { Error } {
+    p.choice(ChoiceParam { name: "sound", initial: "recorded", choices: ["recorded", "modelled"], help: "Recorded instruments, or the built-in models" })?
+}
+
+impl Instrument for Sampler {
+    fn play(i: Sampler, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let _ = seed
+        let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
+        let uses = i.map.uses(notes, i.pedal_ns.view_of())
+        for k in 0..notes.len {
+            if uses[k] is .Some(u) {
+                for c in i.clips { if c.file == u.file { lay(mut out, c, u, audio.ns_to_frame(notes[k].at_ns, audio.SR)); break } }
+            }
+        }
+        out
+    }
+}
+
+priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
+    let frames = c.audio.frames()
+    let fade = (u.sounding - u.held).to_f64()
+    let direct = (u.step - 1.0).abs() < 1.0e-9
+    for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
+        let at = c.onset.to_f64() + t.to_f64() * u.step
+        let here = at.to_u64()
+        if here + 1 >= frames { break }
+        let (l, r) = if direct { (c.audio.samples[here * 2], c.audio.samples[here * 2 + 1]) }
+            else { audio.sinc_stereo_bandlimited(c.audio.samples.view_of(), frames, at, u.step) }
+        let gain = u.gain * std.num.min(t.to_f32() / 32.0, 1.0)
+        if t > u.held {
+            // The damper: 60 dB over the fade, and exactly silent at its end.
+            let x = (t - u.held).to_f64() / fade
+            gain *= (std.f64.exp(-6.9 * x) * (1.0 - x)).to_f32()
+        }
+        out.samples[(start + t) * 2] += l * gain
+        out.samples[(start + t) * 2 + 1] += r * gain
+    }
+}
+
+test "sampler: layers, takes, pitch and hat chokes resolve" {
+    let note = Note { at_ns: 0, dur_ns: 500_000_000, midi: 61.0, vel: 0.62 }
+    let grand = grand_map().uses([note], [])
+    let .Some(u) = grand[0].clone() else { assert false; return }
+    assert u.file == "Samples/C4v10.flac" && (u.step - 1.059463).abs() < 0.0001 && u.held == 24_000
+    let bass = double_bass_map().uses([Note { midi: 29.0, ..note }, Note { midi: 29.0, ..note }], [])
+    let .Some(first) = bass[0].clone() else { assert false; return }
+    let .Some(second) = bass[1].clone() else { assert false; return }
+    assert first.file == "pizz/pizz_eb1_ma.wav" && second.file == "pizz/pizz_eb1_mb.wav"
+    let hats = jazz_kit_map().uses([Note { midi: 46.0, ..note }, Note { at_ns: 1_000_000_000, midi: 44.0, ..note }], [])
+    let .Some(open) = hats[0].clone() else { assert false; return }
+    assert open.held == 48_000
+}

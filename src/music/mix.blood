@@ -22,6 +22,17 @@ pub struct Bus {
     pub audio: audio.Buffer
     /// What was played, when the bus came from notes. Feeds `--notes` and the piano roll.
     pub notes: Vec<Note> = []
+    /// Recorded drums: a stick on metal steps like a fault, so the click rule leaves this bus out.
+    pub struck: bool = false
+    /// Set while the bus waits for the host to load its recordings.
+    pub recording: Option<Recording> = .None
+}
+
+/// What a recorded bus needs from the host.
+pub struct Recording {
+    pub map: SampleMap
+    pub pedal_ns: Vec<u64>
+    pub options: BusOptions
 }
 
 pub struct Mix {
@@ -79,6 +90,28 @@ pub fn Mix.insert_track(mut m: Mix, name: str, move tr: audio.sfx.Track, options
 
 /// Inserts any 48 kHz stereo buffer, padded or cut to the render length.
 pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOptions) {
+    let b = m.processed(move buf, options)
+    m.buses.push(Bus { name: name.clone(), audio: move b })
+}
+
+/// Orders a recorded instrument as one bus. The piece stays a pure value: the host loads the
+/// recordings afterwards and calls `perform_recording`.
+pub fn Mix.play_recorded(mut m: Mix, name: str, notes: [Note], move map: SampleMap, pedal_ns: [u64], options: BusOptions) {
+    let struck = map.one_shot
+    let wanted = Recording { map: move map, pedal_ns: pedal_ns.to_vec(), options }
+    m.buses.push(Bus { name: name.clone(), audio: audio.Buffer.silent(audio.SR, 0), notes: notes.to_vec(), struck, recording: .Some(move wanted) })
+}
+
+/// Fills the ordered bus at `index` from its loaded recordings.
+pub fn Mix.perform_recording(mut m: Mix, index: u64, sampler: Sampler, options: BusOptions) {
+    let raw = sampler.play(m.buses[index].notes.view_of(), m.render_ns(), index + 1)
+    let done = m.processed(move raw, options)
+    m.buses[index].audio = move done
+    m.buses[index].recording = .None
+}
+
+/// Fits a source to the render length and applies the bus options.
+priv fn Mix.processed(m: Mix, move buf: audio.Buffer, options: BusOptions) -> audio.Buffer {
     let frames = audio.ns_to_frame(m.render_ns(), audio.SR)
     let b = move buf
     b.samples.truncate(frames * 2)
@@ -99,7 +132,7 @@ pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOpt
         b.samples[i * 2 + 1] = (mid - side) * gr
     }
     if options.duck_db < 0.0 { duck(mut b, m.ducks.view_of(), options) }
-    m.buses.push(Bus { name: name.clone(), audio: move b })
+    b
 }
 
 /// 4 ms ramp down to `duck_db`, then an exponential return over `duck_release_ms`.

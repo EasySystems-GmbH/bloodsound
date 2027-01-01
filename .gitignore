@@ -8,3 +8,4 @@ target/
 *.flac
 *.png
 .DS_Store
+assets/instruments/

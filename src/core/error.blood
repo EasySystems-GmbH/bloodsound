@@ -12,6 +12,8 @@ pub enum ErrorKind {
     Audio
     /// The file system refused.
     Io
+    /// A sample pack is not installed.
+    Missing
 }
 
 pub struct Error {

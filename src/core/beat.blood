@@ -5,7 +5,7 @@ namespace bloodsound
 
 /// Kit pieces, numbered as in General MIDI.
 @derive(Copy, Eq, Show)
-pub enum Drum { Kick, Rim, Snare, ClosedHat, OpenHat, LowTom, HighTom, Crash, Ride }
+pub enum Drum { Kick, Rim, Snare, ClosedHat, PedalHat, OpenHat, LowTom, HighTom, Crash, Ride }
 
 pub fn Drum.midi(d: Drum) -> u8 {
     match d {
@@ -13,6 +13,7 @@ pub fn Drum.midi(d: Drum) -> u8 {
         .Rim => 37u8
         .Snare => 38u8
         .ClosedHat => 42u8
+        .PedalHat => 44u8
         .LowTom => 45u8
         .OpenHat => 46u8
         .HighTom => 48u8

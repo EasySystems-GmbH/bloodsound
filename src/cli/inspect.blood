@@ -1,9 +1,9 @@
-/// `bloodsound inspect`: the same measurements and picture for any WAV, e.g. a reference track.
+/// `bloodsound inspect`: the same measurements and picture for any WAV or FLAC, e.g. a reference track.
 namespace bloodsound.inspect_cli
 
 @derive(cli.Command)
 priv struct InspectCli {
-    @cli.Command(positional: true, help: "WAV file")
+    @cli.Command(positional: true, help: "WAV or FLAC file")
     input: str
     @cli.Command(long: "picture", value_name: "FILE.png", help: "Draw waveform and spectrogram")
     picture: Option<str>
@@ -12,7 +12,7 @@ priv struct InspectCli {
 }
 
 priv fn inspect_file(opts: InspectCli) needs { std.sys.Fs, std.sys.Stdio } fails { bloodsound.Error } {
-    let buf = bloodsound.read_wav(opts.input)?
+    let buf = bloodsound.read_audio(opts.input)?
     let qa = audio.analyze_qa(buf, -14.0, 100.0, 0.0)
     std.sys.Stdio.eprintln("measured at 48 kHz; no loudness target applies")
     try { std.sys.Stdio.write_out("${if opts.json { qa.to_json() } else { qa.to_table() }}\n")? } catch {

@@ -27,3 +27,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Recorded instruments
+
+`./scripts/bloodsound samples` downloads these from GitHub. They are not part of this repository.
+
+| Pack | Recording | License |
+|---|---|---|
+| `salamander` | Salamander Grand Piano V3, Yamaha C5, by Alexander Holm. SFZ edition by kinwie at [sfzinstruments/SalamanderGrandPiano](https://github.com/sfzinstruments/SalamanderGrandPiano) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| `virtuosity` | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) by Versilian Studios and Karoryfer Samples, played by Austin McMahon | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `doublebass` | [Otto Rubner double bass, 1958](https://github.com/sfzinstruments/dsmolken.double-bass), played by D. Smolken | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+
+CC BY asks for credit. When you publish music made with `salamander`, add a line such as: "Piano: Salamander Grand Piano by Alexander Holm, CC BY 3.0, pitch-shifted and mixed."

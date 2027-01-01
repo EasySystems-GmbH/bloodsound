@@ -18,3 +18,9 @@ Each `Note` has `at_ns`, `dur_ns`, `midi` (fractional, 69.0 is A4) and `vel` fro
 - Put it in the piece first. Move it to `src/music/` when a second piece needs it, and add a tuning test there.
 
 Useful parts in `pkg/audio`: `CytomicSvf` (filters), `AnalogPolySynth`, `HouseholderFdnReverb`. Search with `./scripts/bloodsound catalog <words>`.
+
+## Adding recordings
+
+Write a `SampleMap` beside the ones in [sampler.blood](../../../src/music/sampler.blood). Zones cover key ranges and name the recorded key (`root`). Layers run from quiet to loud, and each lists its takes. Set `one_shot` for drums and `choke` for keys that stop each other. Files may be FLAC at 48 kHz or WAV.
+
+Check the octave: recordings label C4 as 60 here, but some packs call it C3. Play one note, then read its pitch in `picture`.

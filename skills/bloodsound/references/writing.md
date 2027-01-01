@@ -27,7 +27,7 @@ kit.drum(form, chorus, bloodsound.Drum.Snare, "...x.....X.. | ...x.o...X.o")?
 
 One string is one bar and its length is the grid: 16 characters in 4/4 are sixteenths, 8 are eighths, 12 are swung triplets. `x` hits, `X` accents, `o` is a ghost note. Bars separated by `|` repeat over the span. Write a fill by calling `drum` again for just that bar. Hits follow ramps and holds.
 
-Pieces of the kit: `Kick Snare Rim ClosedHat OpenHat Ride Crash LowTom HighTom`. A hat stroke stops a ringing open hat.
+Pieces of the kit: `Kick Snare Rim ClosedHat PedalHat OpenHat Ride Crash LowTom HighTom`. A hat stroke stops a ringing open hat.
 
 ## Lines
 
