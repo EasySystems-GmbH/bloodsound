@@ -1,0 +1,70 @@
+/// The written notes as text, in playing order, so a melody can be proofread without hearing it.
+namespace bloodsound
+
+@derive(std.Json)
+priv struct NoteRow {
+    bus: str
+    bar: u32
+    beat: f64
+    start_ms: u64
+    length_ms: u64
+    pitch: str
+    vel: f64
+}
+
+/// Bar and beat sounding at `ns`, by bisection over the performance clock.
+pub fn Form.position(f: Form, ns: u64) -> (u32, f64) {
+    let lo: f64 = 0.0
+    let hi = f.beat_at(f.bars() + 2u32, 1.0)
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi)
+        if f.tempo.ns(mid) < ns { lo = mid } else { hi = mid }
+    }
+    let per = f.grid.beats_per_bar.to_f64()
+    // A sixty-fourth of slack, so a humanized downbeat is not listed in the bar before.
+    let rel = hi - f.pickup_beats + 0.0625
+    if rel < 0.0 { return (0u32, hi + 1.0) }
+    let bar = (rel / per).to_u32()
+    (bar + 1u32, std.num.max(rel - 0.0625 - bar.to_f64() * per, 0.0) + 1.0)
+}
+
+priv fn round2(x: f64) -> f64 { std.f64.floor(x * 100.0 + 0.5) / 100.0 }
+
+priv fn note_rows(p: Piece) -> Vec<NoteRow> {
+    let out: Vec<NoteRow> = []
+    for b in p.mix.buses {
+        for n in b.notes {
+            let (bar, beat) = p.form.position(n.at_ns)
+            out.push(NoteRow {
+                bus: b.name.clone(), bar, beat: round2(beat)
+                start_ms: n.at_ns / 1_000_000, length_ms: n.dur_ns / 1_000_000
+                pitch: pitch_name(std.num.clamp(n.midi + 0.5, 0.0, 127.0).to_u8()), vel: round2(n.vel.to_f64())
+            })
+        }
+    }
+    out.sort_by { (a: NoteRow, b: NoteRow) -> Ordering => a.start_ms.cmp(b.start_ms) }
+    out
+}
+
+pub fn Piece.notes_json(p: Piece) -> str {
+    "{\"notes\":${std.json.encode(note_rows(p))}}"
+}
+
+pub fn Piece.notes_text(p: Piece) -> str {
+    let lines: Vec<str> = []
+    for r in note_rows(p) {
+        lines.push("${clock(r.start_ms)}  bar ${r.bar} beat ${r.beat}  ${r.pitch}  ${r.length_ms}ms  vel ${r.vel}  ${r.bus}")
+    }
+    if lines.is_empty() { "No written notes: every bus is a Score or a Track." } else { std.text.join(lines, "\n") }
+}
+
+test "listing: positions invert the performance clock" {
+    let f = Form.meter(90.0, 3u32)
+    f.pickup_beats = 1.0
+    let _ = f.push("A", 8u32)
+    f.ramp((3u32, 1.0), (4u32, 1.0), 60.0)
+    let (bar, beat) = f.position(f.at_ns(5u32, 2.5))
+    assert bar == 5u32 && (beat - 2.5).abs() < 0.001
+    let (zero, _) = f.position(0)
+    assert zero == 0u32
+}

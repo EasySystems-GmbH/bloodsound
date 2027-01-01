@@ -1,0 +1,54 @@
+/// One decaying sine in stereo: the brick the piano and the drum kit are built from.
+namespace bloodsound
+
+/// A tone that has fallen this far is finished.
+const FLOOR: f64 = 0.00002
+
+@derive(Copy)
+struct PartialTone {
+    hz: f64
+    amp: f64
+    phase: f64
+    decay: f64
+    /// Extra per-sample factor once the damper is down.
+    damper: f64
+    /// Hammer contact: frames until the partial has full level.
+    onset: u64
+    left: f64
+    /// The right ear hears the same partial from another part of the soundboard.
+    right_cos: f64
+    right_sin: f64
+}
+
+/// One decaying sine as a rotating phasor; `decay` is the per-sample amplitude factor.
+fn ring(mut out: audio.Buffer, start: u64, off: u64, tone: PartialTone) {
+    let w = std.f64.TAU * tone.hz / audio.SR_F64
+    let c = std.f64.cos(w)
+    let s = std.f64.sin(w)
+    let re = std.f64.sin(tone.phase)
+    let im = std.f64.cos(tone.phase)
+    let env = tone.amp
+    let released = false
+    let decay = tone.decay
+    let frames = out.frames()
+    let i = start
+    while i < frames {
+        if !released && i >= off { released = true; decay = decay * tone.damper }
+        let t = i - start
+        let g = if t < tone.onset { 0.5 - 0.5 * std.f64.cos(std.f64.PI * t.to_f64() / tone.onset.to_f64()) } else { 1.0 }
+        let level = env * g
+        out.samples[i * 2] += (re * level * tone.left).to_f32()
+        out.samples[i * 2 + 1] += ((re * tone.right_cos + im * tone.right_sin) * level).to_f32()
+        let next = re * c + im * s
+        im = im * c - re * s
+        re = next
+        env *= decay
+        if env < FLOOR { break }
+        i += 1
+    }
+}
+
+/// Per-sample factor for a 60 dB decay over `t60` seconds.
+fn decay_factor(t60: f64) -> f64 {
+    std.f64.exp(-6.907755 / (std.num.max(t60, 0.005) * audio.SR_F64))
+}

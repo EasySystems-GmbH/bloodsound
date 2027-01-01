@@ -1,0 +1,103 @@
+/// Named `audio.AnalogPatch` voices for common roles. Start from the closest one and override fields:
+/// `audio.AnalogPatch { lpf_cutoff_hz: 900.0, ..bloodsound.patch_supersaw() }`.
+namespace bloodsound
+
+/// Wide seven-voice saw stack for hooks and big chords.
+pub fn patch_supersaw() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc2_semi: 12.0, osc2_level: 0.28, sub_level: 0.10
+        unison: 7u8, unison_detune: 26.0, unison_spread: 0.9
+        lpf_cutoff_hz: 4200.0, lpf_res: 0.08, lpf_drive: 1.0, lpf_env_oct: 1.0
+        amp_attack_ms: 6.0, amp_decay_ms: 400.0, amp_sustain: 0.8, amp_release_ms: 260.0, gain: 0.30
+    }
+}
+
+/// Short filtered blip for arpeggios and sequences.
+pub fn patch_pluck() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc2_detune: 9.0, sub_level: 0.12
+        lpf_cutoff_hz: 480.0, lpf_res: 0.28, lpf_env_oct: 3.6
+        amp_attack_ms: 1.5, amp_decay_ms: 260.0, amp_sustain: 0.0, amp_release_ms: 180.0
+        mod_attack_ms: 1.0, mod_decay_ms: 150.0, mod_sustain: 0.0, mod_release_ms: 120.0, gain: 0.42
+    }
+}
+
+/// Round mono-centred bass with a soft edge that small speakers can still reproduce.
+pub fn patch_bass() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc1_level: 0.55, osc2_shape: audio.OscShape.Pulse, osc2_level: 0.25, osc2_detune: 4.0
+        sub_shape: audio.OscShape.Sine, sub_level: 0.55
+        lpf_cutoff_hz: 260.0, lpf_res: 0.18, lpf_drive: 1.9, lpf_env_oct: 2.2
+        amp_attack_ms: 3.0, amp_decay_ms: 260.0, amp_sustain: 0.7, amp_release_ms: 90.0
+        mod_decay_ms: 180.0, mod_sustain: 0.12, pan_spread: 0.0, unison_spread: 0.0, drift: 0.15, gain: 0.46
+    }
+}
+
+/// Slow warm pad. Give notes a gate near `1.0` so the release bridges chord changes.
+pub fn patch_pad() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc2_detune: 11.0, sub_level: 0.08
+        unison: 3u8, unison_detune: 16.0, unison_spread: 0.85
+        lpf_cutoff_hz: 900.0, lpf_res: 0.10, lpf_env_oct: 0.8, lfo2_cutoff_oct: 0.35, lfo2_rate_hz: 0.17
+        amp_attack_ms: 700.0, amp_decay_ms: 1200.0, amp_sustain: 0.85, amp_release_ms: 1400.0
+        mod_attack_ms: 1100.0, mod_decay_ms: 1800.0, mod_sustain: 0.5, gain: 0.28
+    }
+}
+
+/// Singing lead with delayed vibrato and a little glide.
+pub fn patch_lead() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc1_shape: audio.OscShape.Pulse, osc1_pw: 0.38, osc2_detune: 6.0, osc2_level: 0.35, sub_level: 0.18
+        lpf_cutoff_hz: 1500.0, lpf_res: 0.22, lpf_env_oct: 1.4
+        amp_attack_ms: 12.0, amp_decay_ms: 300.0, amp_sustain: 0.8, amp_release_ms: 200.0
+        lfo1_rate_hz: 5.3, lfo1_delay_ms: 260.0, lfo1_pitch_cents: 14.0, glide_ms: 28.0, gain: 0.34
+    }
+}
+
+/// Renders `notes` with `patch` to unmastered 48 kHz stereo of `dur_ns`. `seed` fixes the analog drift.
+priv fn render_synth(notes: [Note], patch: audio.AnalogPatch, dur_ns: u64, seed: u64) -> audio.Buffer {
+    let frames = audio.ns_to_frame(dur_ns, audio.SR)
+    let out = audio.Buffer.silent(audio.SR, frames)
+    let edges: Vec<NoteEdge> = Vec.with_capacity(notes.len * 2)
+    for n in notes {
+        let on = audio.ns_to_frame(n.at_ns, audio.SR)
+        if on >= frames || !(n.vel > 0.0) { continue }
+        let off = audio.ns_to_frame(std.u64.saturating_add(n.at_ns, n.dur_ns), audio.SR)
+        edges.push(NoteEdge { frame: on, on: true, midi: n.midi, vel: n.vel })
+        edges.push(NoteEdge { frame: std.num.max(off, on + 1), on: false, midi: n.midi, vel: 0.0 })
+    }
+    // Releases first, so a repeated pitch is retriggered instead of cut by its predecessor.
+    edges.sort_by { (a: NoteEdge, b: NoteEdge) -> Ordering =>
+        if a.frame != b.frame { a.frame.cmp(b.frame) } else if a.on == b.on { Ordering.Equal }
+        else if b.on { Ordering.Less } else { Ordering.Greater }
+    }
+    let synth = audio.AnalogPolySynth.with_config(patch, LINE_VOICES, audio.SR_F32, seed)
+    let pos: u64 = 0
+    for e in edges {
+        let until = std.num.min(e.frame, frames)
+        if until > pos {
+            synth.render_stereo_add(mut out.samples.items.slice_mut(pos * 2, until * 2), until - pos)
+            pos = until
+        }
+        if e.on { synth.note_on_midi(e.midi, e.vel) } else { synth.note_off_midi(e.midi) }
+    }
+    if frames > pos { synth.render_stereo_add(mut out.samples.items.slice_mut(pos * 2, frames * 2), frames - pos) }
+    out
+}
+
+priv const LINE_VOICES: u64 = 16
+
+@derive(Copy)
+priv struct NoteEdge { frame: u64, on: bool, midi: f32, vel: f32 }
+
+test "patch: a line renders sound only after its first note, and the same way twice" {
+    let l = Line.new(audio.Groove.straight(120.0), audio.Key.d_minor())
+    l.notes.push(Note { at_ns: 100_000_000, dur_ns: 200_000_000, midi: 62.0, vel: 0.8 })
+    let a = Synth { patch: patch_pluck() }.play(l.notes.view_of(), 500_000_000, 7)
+    let b = Synth { patch: patch_pluck() }.play(l.notes.view_of(), 500_000_000, 7)
+    assert a.samples == b.samples
+    assert a.samples[2 * 4000] == 0.0
+    let loud: f32 = 0.0
+    for x in a.samples { loud = std.num.max(loud, x.abs()) }
+    assert loud > 0.05
+}

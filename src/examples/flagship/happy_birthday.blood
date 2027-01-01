@@ -1,0 +1,50 @@
+/// Happy Birthday to You, for solo piano. Traditional; arranged in F major, 3/4.
+namespace bloodsound.happy_birthday
+
+@derive(Copy)
+priv struct Birthday { bpm: f64, room: f64, bright: f64 }
+
+priv const MELODY: str =
+    "mf C4:e. C4:s | D4:q C4:q F4:q | E4:h C4:e. C4:s | D4:q C4:q G4:q | F4:h C4:e. C4:s | f C5:q> A4:q F4:q | E4:q D4:q Bb4:e. Bb4:s | A4:q_ F4:q G4:q | [A3 C4 F4]:h. | r:h."
+
+priv const LEFT: str =
+    "r:q | p * F2:q [F3 A3]:q [F3 A3]:q | * C2:q [G3 Bb3]:q [G3 Bb3]:q | * C2:q [G3 Bb3]:q [E3 Bb3]:q | * F2:q [F3 A3]:q [F3 A3]:q | mp * F2:q [A3 C4]:q [A3 Eb4]:q | * Bb1:q [F3 Bb3]:q [F3 D4]:q | * C2:q [F3 A3]:q * [C3 E3 Bb3]:q | * [F2 C3]:h. | r:h."
+
+impl bloodsound.Composer for Birthday {
+    fn bind(mut p: bloodsound.PieceParams) -> Birthday fails { bloodsound.Error } {
+        Birthday {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 104.0, min: 50.0, max: 200.0, help: "Quarter notes per minute" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.16, min: 0.0, max: 0.6, help: "Reverb level" })?
+            bright: p.float(bloodsound.FloatParam { name: "bright", initial: 0.55, min: 0.0, max: 1.0, help: "Piano tone, felt to concert" })?
+        }
+    }
+
+    fn compose(c: Birthday) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 3u32)
+        form.pickup_beats = 1.0
+        let _ = form.push("Verse", 4u32)
+        let _ = form.push("Name", 4u32)
+        let _ = form.push("Ring out", 1u32)
+        // Linger on the name, then take the last line home.
+        form.hold(6u32, 2.0, 0.6)
+        form.ramp((7u32, 1.0), (8u32, 1.0), c.bpm * 0.72)
+
+        let right = bloodsound.Part.new()
+        right.write(form, 0, MELODY)?
+        right.humanize(6.0, 0.03, 11)
+        let left = bloodsound.Part.new()
+        left.write(form, 0, LEFT)?
+        left.humanize(8.0, 0.03, 12)
+
+        let room = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.7 }
+        let tone = c.bright.to_f32()
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: room })
+        mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: room, gain_db: 1.5 })
+        bloodsound.Piece { title: "Happy Birthday", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Birthday>(std.os.args()) }
+}

@@ -1,0 +1,24 @@
+/// One error type for the studio. `kind` picks the exit path, `detail` is the sentence a person or
+/// an agent acts on.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    /// Bad flags or `--set` values.
+    Cli
+    /// A piece asked for a section, bus or pattern that does not exist or cannot be played.
+    Music
+    /// Audio that cannot be decoded, encoded or mixed.
+    Audio
+    /// The file system refused.
+    Io
+}
+
+pub struct Error {
+    pub kind: ErrorKind
+    pub detail: str
+}
+
+pub fn err(kind: ErrorKind, detail: str) -> Error {
+    Error { kind, detail: detail.clone() }
+}

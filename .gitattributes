@@ -1,0 +1,4 @@
+scripts/bloodsound text eol=lf
+scripts/*.sh text eol=lf
+scripts/**/*.sh text eol=lf
+*.blood text eol=lf

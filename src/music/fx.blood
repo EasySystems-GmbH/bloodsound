@@ -1,0 +1,83 @@
+/// Per-bus effects: filters, drive, chorus, ping-pong delay and FDN reverb, in that fixed order.
+/// Every field defaults to off, so `Fx {}` is a bit-exact bypass.
+namespace bloodsound
+
+@derive(Copy)
+pub struct Fx {
+    /// Removes rumble below this frequency. Use it on everything except kick and bass.
+    pub high_pass_hz: Option<f32> = .None
+    pub low_pass_hz: Option<f32> = .None
+    /// Tape drive, `0..1`.
+    pub drive: f32 = 0.0
+    /// Ensemble chorus mix, `0..1`.
+    pub chorus: f32 = 0.0
+    /// Ping-pong delay time. Use `BeatGrid.step_ns` multiples for a musical echo.
+    pub delay_ms: f32 = 0.0
+    pub delay_feedback: f32 = 0.35
+    /// Echo level against the dry signal, `0..1`.
+    pub delay_mix: f32 = 0.0
+    /// Reverb decay (T60) in seconds.
+    pub reverb_s: f32 = 1.8
+    /// Darkens the reverb tail, `0..1`.
+    pub reverb_damp: f32 = 0.45
+    /// Reverb level against the dry signal, `0..1`.
+    pub reverb_mix: f32 = 0.0
+}
+
+priv fn filter_pass(mut buf: audio.Buffer, hz: f32, mode: audio.SvfMode) {
+    let cutoff = std.num.clamp(hz, 10.0, 20_000.0)
+    let l = audio.CytomicSvf.new(cutoff, 0.707)
+    let r = audio.CytomicSvf.new(cutoff, 0.707)
+    for i in 0..buf.frames() {
+        if (i & 63) == 0 { l.flush_denorm(); r.flush_denorm() }
+        buf.samples[i * 2] = l.step(mode, buf.samples[i * 2])
+        buf.samples[i * 2 + 1] = r.step(mode, buf.samples[i * 2 + 1])
+    }
+}
+
+/// Applies `fx` in place to 48 kHz stereo.
+pub fn Fx.apply(fx: Fx, mut buf: audio.Buffer) {
+    if fx.high_pass_hz is .Some(hz) { filter_pass(mut buf, hz, audio.SvfMode.HighPass) }
+    if fx.low_pass_hz is .Some(hz) { filter_pass(mut buf, hz, audio.SvfMode.LowPass) }
+    if fx.drive > 0.0 {
+        let tape = audio.TapeSaturator4x.new()
+        let amount = std.num.min(fx.drive, 1.0)
+        for i in 0..buf.frames() {
+            let (l, r) = tape.step(buf.samples[i * 2], buf.samples[i * 2 + 1], amount, 0.4)
+            buf.samples[i * 2] = l
+            buf.samples[i * 2 + 1] = r
+        }
+    }
+    if fx.chorus > 0.0 {
+        let ensemble = audio.EnsembleChorus.new(audio.EnsembleMode.JunoI, std.num.min(fx.chorus, 1.0))
+        ensemble.process_buffer(mut buf)
+    }
+    if fx.delay_mix > 0.0 && fx.delay_ms > 0.0 {
+        let echo = audio.PingPongDelay.new(fx.delay_ms, std.num.clamp(fx.delay_feedback, 0.0, 0.85))
+        for i in 0..buf.frames() {
+            let (l, r) = echo.step(buf.samples[i * 2], buf.samples[i * 2 + 1])
+            buf.samples[i * 2] += l * fx.delay_mix
+            buf.samples[i * 2 + 1] += r * fx.delay_mix
+        }
+    }
+    if fx.reverb_mix > 0.0 {
+        let room = audio.HouseholderFdnReverb.new(std.num.max(fx.reverb_s, 0.1), 14.0, fx.reverb_damp)
+        for i in 0..buf.frames() {
+            let (l, r) = room.step(buf.samples[i * 2], buf.samples[i * 2 + 1], (i & 63) == 0)
+            buf.samples[i * 2] += l * fx.reverb_mix
+            buf.samples[i * 2 + 1] += r * fx.reverb_mix
+        }
+    }
+}
+
+test "fx: the default is a bit-exact bypass" {
+    let buf = audio.Buffer { sample_rate: audio.SR, samples: [0.5f32, -0.25f32, 0.125f32, 0.75f32] }
+    Fx {}.apply(mut buf)
+    assert buf.samples == [0.5f32, -0.25f32, 0.125f32, 0.75f32]
+}
+
+test "fx: high pass removes a constant" {
+    let buf = audio.Buffer { sample_rate: audio.SR, samples: Vec.filled(48000, 0.5) }
+    Fx { high_pass_hz: .Some(120.0) }.apply(mut buf)
+    assert buf.samples[47_998].abs() < 0.001
+}

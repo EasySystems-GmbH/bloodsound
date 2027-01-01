@@ -1,0 +1,205 @@
+/// A modelled acoustic drum kit: membranes as falling sine modes, cymbals as dense clusters of
+/// inharmonic modes, sticks, beater and snare wires as shaped noise. No samples.
+namespace bloodsound
+
+pub struct DrumKit {
+    /// Shell and head tuning in semitones.
+    pub tune: f32 = 0.0
+    /// Ring of drums and cymbals relative to a medium kit.
+    pub ring: f32 = 1.0
+    /// Snare wire level, `0..1`.
+    pub wires: f32 = 0.6
+    /// Cymbal brightness, `0..1`.
+    pub bright: f32 = 0.5
+}
+
+impl Instrument for DrumKit {
+    fn play(i: DrumKit, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
+        for k in 0..notes.len {
+            let n = notes[k]
+            let start = audio.ns_to_frame(n.at_ns, audio.SR)
+            if !(n.vel > 0.0) || start >= out.frames() { continue }
+            let hit = Hit {
+                start, vel: std.num.min(n.vel, 1.0).to_f64()
+                seed: audio.hash_event_seed(seed, n.midi.to_u32(), k.to_u32()) | 1
+                choke: choke_frame(notes, n, out.frames())
+            }
+            i.sound(mut out, n.midi.to_u8(), hit)
+        }
+        out
+    }
+}
+
+@derive(Copy)
+priv struct Hit { start: u64, vel: f64, seed: u64, choke: u64 }
+
+/// An open hat stops when the hat is next played.
+priv fn choke_frame(notes: [Note], n: Note, end: u64) -> u64 {
+    if n.midi.to_u8() != Drum.OpenHat.midi() { return end }
+    let at = end
+    for other in notes {
+        let m = other.midi.to_u8()
+        if (m == Drum.OpenHat.midi() || m == Drum.ClosedHat.midi()) && other.at_ns > n.at_ns {
+            at = std.num.min(at, audio.ns_to_frame(other.at_ns, audio.SR))
+        }
+    }
+    at
+}
+
+priv fn DrumKit.sound(k: DrumKit, mut out: audio.Buffer, midi: u8, h: Hit) {
+    let tune = std.f64.exp2(k.tune.to_f64() / 12.0)
+    let ring_by = std.num.clamp(k.ring, 0.2, 3.0).to_f64()
+    let wires = std.num.clamp(k.wires, 0.0, 1.0).to_f64()
+    if midi == Drum.Kick.midi() {
+        head(mut out, h, Head { hz: 52.0 * tune, drop: 1.9, drop_ms: 22.0, t60: 0.42 * ring_by, gain: 0.95, pan: 0.0 })
+        head(mut out, h, Head { hz: 96.0 * tune, drop: 1.5, drop_ms: 14.0, t60: 0.20 * ring_by, gain: 0.30, pan: 0.0 })
+        burst(mut out, h, Burst { hz: 2600.0, q: 0.8, tau_ms: 4.0, gain: 0.55, pan: 0.0 })
+    } else if midi == Drum.Snare.midi() {
+        head(mut out, h, Head { hz: 188.0 * tune, drop: 1.25, drop_ms: 12.0, t60: 0.24 * ring_by, gain: 0.34, pan: 0.05 })
+        head(mut out, h, Head { hz: 331.0 * tune, drop: 1.12, drop_ms: 9.0, t60: 0.16 * ring_by, gain: 0.24, pan: 0.0 })
+        head(mut out, h, Head { hz: 517.0 * tune, drop: 1.05, drop_ms: 8.0, t60: 0.10 * ring_by, gain: 0.12, pan: 0.10 })
+        burst(mut out, h, Burst { hz: 2400.0, q: 0.5, tau_ms: 42.0 + 22.0 * h.vel, gain: 1.9 * wires, pan: 0.05 })
+        burst(mut out, h, Burst { hz: 6800.0, q: 0.5, tau_ms: 28.0 + 20.0 * h.vel, gain: 1.5 * wires, pan: 0.0 })
+        burst(mut out, h, Burst { hz: 3800.0, q: 0.6, tau_ms: 2.5, gain: 0.70, pan: 0.05 })
+    } else if midi == Drum.Rim.midi() {
+        head(mut out, h, Head { hz: 476.0 * tune, drop: 1.0, drop_ms: 5.0, t60: 0.07, gain: 0.35, pan: 0.08 })
+        head(mut out, h, Head { hz: 1710.0 * tune, drop: 1.0, drop_ms: 5.0, t60: 0.045, gain: 0.40, pan: 0.08 })
+        burst(mut out, h, Burst { hz: 3100.0, q: 0.9, tau_ms: 3.0, gain: 0.45, pan: 0.08 })
+    } else if midi == Drum.LowTom.midi() || midi == Drum.HighTom.midi() {
+        let low = midi == Drum.LowTom.midi()
+        let hz = if low { 92.0 } else { 142.0 }
+        let pan: f64 = if low { 0.35 } else { -0.20 }
+        head(mut out, h, Head { hz: hz * tune, drop: 1.35, drop_ms: 45.0, t60: 0.62 * ring_by, gain: 0.70, pan })
+        head(mut out, h, Head { hz: hz * 1.59 * tune, drop: 1.2, drop_ms: 30.0, t60: 0.30 * ring_by, gain: 0.25, pan })
+        burst(mut out, h, Burst { hz: 2100.0, q: 0.7, tau_ms: 5.0, gain: 0.45, pan })
+    } else if midi == Drum.Ride.midi() {
+        metal(mut out, h, k.bright, Metal { lowest: 430.0, highest: 11_000.0, modes: 46, t60: 2.1 * ring_by, gain: 0.075, pan: 0.38 })
+        burst(mut out, h, Burst { hz: 4300.0, q: 1.1, tau_ms: 5.0, gain: 0.50, pan: 0.38 })
+        burst(mut out, h, Burst { hz: 8200.0, q: 0.5, tau_ms: 90.0 * ring_by, gain: 0.14, pan: 0.38 })
+    } else if midi == Drum.Crash.midi() {
+        metal(mut out, h, k.bright, Metal { lowest: 310.0, highest: 13_000.0, modes: 60, t60: 2.6 * ring_by, gain: 0.060, pan: -0.35 })
+        burst(mut out, h, Burst { hz: 5200.0, q: 0.4, tau_ms: 330.0 * ring_by, gain: 0.40, pan: -0.35 })
+        burst(mut out, h, Burst { hz: 9500.0, q: 0.5, tau_ms: 200.0 * ring_by, gain: 0.30, pan: -0.25 })
+    } else {
+        // Both hats; anything unknown falls back to a closed hat.
+        let open = midi == Drum.OpenHat.midi()
+        let t60 = if open { 0.70 * ring_by } else { 0.075 }
+        metal(mut out, h, k.bright, Metal { lowest: 2900.0, highest: 13_500.0, modes: 30, t60, gain: 0.060, pan: -0.30 })
+        burst(mut out, h, Burst { hz: 8800.0, q: 0.6, tau_ms: if open { 110.0 * ring_by } else { 16.0 }, gain: 0.85, pan: -0.30 })
+    }
+}
+
+@derive(Copy)
+priv struct Head {
+    hz: f64
+    /// Pitch at the strike relative to `hz`, and how fast it falls.
+    drop: f64
+    drop_ms: f64
+    t60: f64
+    gain: f64
+    pan: f64
+}
+
+priv fn head(mut out: audio.Buffer, h: Hit, d: Head) {
+    let (left, right) = audio.equal_power_pan(d.pan.to_f32())
+    let fall = decay_factor(d.drop_ms * 0.001 * 6.907755)
+    let decay = decay_factor(d.t60)
+    // Harder hits stretch the head further.
+    let bend = (d.drop - 1.0) * (0.5 + 0.7 * h.vel)
+    let env = d.gain * std.f64.pow(h.vel, 1.3)
+    let phase: f64 = 0.0
+    let i = h.start
+    while i < out.frames() && env > FLOOR {
+        let rise = std.num.min((i - h.start).to_f64() / 20.0, 1.0)
+        let x = (std.f64.sin(phase) * env * rise).to_f32()
+        out.samples[i * 2] += x * left
+        out.samples[i * 2 + 1] += x * right
+        phase += std.f64.TAU * d.hz * (1.0 + bend) / audio.SR_F64
+        bend *= fall
+        env *= decay
+        i += 1
+    }
+}
+
+@derive(Copy)
+priv struct Burst { hz: f64, q: f64, tau_ms: f64, gain: f64, pan: f64 }
+
+/// Band-passed noise with an exponential tail.
+priv fn burst(mut out: audio.Buffer, h: Hit, b: Burst) {
+    let rng = h.seed ^ (b.hz * 64.0).to_u64() | 1
+    let (left, right) = audio.equal_power_pan(b.pan.to_f32())
+    let fl = audio.CytomicSvf.new(b.hz.to_f32(), b.q.to_f32())
+    let fr = audio.CytomicSvf.new((b.hz * 1.06).to_f32(), b.q.to_f32())
+    let decay = std.f64.exp(-1.0 / (b.tau_ms * 48.0))
+    let env = b.gain * std.f64.pow(h.vel, 1.5)
+    let i = h.start
+    while i < out.frames() && env > FLOOR {
+        let gate = choke_gain(h, i)
+        if gate <= 0.0 { break }
+        let g = env * std.num.min((i - h.start).to_f64() / 16.0, 1.0) * gate
+        // Half shared, half separate noise: wide, but solid in mono.
+        let mid = audio.rng_bipolar(mut rng)
+        out.samples[i * 2] += fl.step(audio.SvfMode.BandPass, 0.7 * mid + 0.5 * audio.rng_bipolar(mut rng)) * g.to_f32() * left
+        out.samples[i * 2 + 1] += fr.step(audio.SvfMode.BandPass, 0.7 * mid + 0.5 * audio.rng_bipolar(mut rng)) * g.to_f32() * right
+        env *= decay
+        i += 1
+    }
+}
+
+/// A 6 ms fade once the hat closes.
+priv fn choke_gain(h: Hit, i: u64) -> f64 {
+    if i < h.choke { 1.0 } else { 1.0 - (i - h.choke).to_f64() / 288.0 }
+}
+
+@derive(Copy)
+priv struct Metal { lowest: f64, highest: f64, modes: u64, t60: f64, gain: f64, pan: f64 }
+
+/// Cymbal bronze: modes crowded on a log scale. Their places are fixed, their balance shifts a little
+/// with every stroke.
+priv fn metal(mut out: audio.Buffer, h: Hit, bright: f32, m: Metal) {
+    let (left, right) = audio.equal_power_pan(m.pan.to_f32())
+    let place = (m.lowest * 977.0).to_u64() | 1
+    let stroke = h.seed
+    let octaves = std.f64.log2(m.highest / m.lowest)
+    for k in 0..m.modes {
+        let u = (k.to_f64() + 0.5 + 0.45 * audio.rng_bipolar(mut place).to_f64()) / m.modes.to_f64()
+        let hz = m.lowest * std.f64.exp2(u * octaves)
+        // Hard strokes and bright cymbals open the top.
+        let shade = std.f64.exp(-u * (2.6 - 1.4 * h.vel - 1.6 * (bright.to_f64() - 0.5)))
+        let turn = audio.rng_bipolar(mut place).to_f64() * 1.4
+        let tone = PartialTone {
+            hz, amp: m.gain * std.f64.pow(h.vel, 1.4) * shade * (1.0 + 0.4 * audio.rng_bipolar(mut stroke).to_f64())
+            phase: audio.rng_bipolar(mut stroke).to_f64() * 3.1
+            decay: decay_factor(m.t60 / (1.0 + 1.6 * u)), damper: decay_factor(0.02), onset: 30
+            left: left.to_f64() * 1.3, right_cos: right.to_f64() * 1.3 * std.f64.cos(turn), right_sin: right.to_f64() * 1.3 * std.f64.sin(turn)
+        }
+        ring(mut out, h.start, h.choke, tone)
+    }
+}
+
+priv fn one_hit(d: Drum, vel: f32) -> audio.Buffer {
+    DrumKit {}.play([Note { at_ns: 0, dur_ns: 60_000_000, midi: d.midi().to_f32(), vel }], 1_000_000_000, 7)
+}
+
+priv fn energy(b: audio.Buffer, from: u64, to: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in from * 2..to * 2 { sum += b.samples[i].to_f64() * b.samples[i].to_f64() }
+    sum
+}
+
+test "drums: every piece sounds, repeats exactly and answers velocity" {
+    for d in [Drum.Kick, Drum.Rim, Drum.Snare, Drum.ClosedHat, Drum.OpenHat, Drum.LowTom, Drum.HighTom, Drum.Crash, Drum.Ride] {
+        let loud = one_hit(d, 0.95)
+        assert loud.samples == one_hit(d, 0.95).samples
+        assert energy(loud, 0, 24_000) > 2.0 * energy(one_hit(d, 0.4), 0, 24_000)
+    }
+}
+
+test "drums: a closed hat chokes an open one" {
+    let open = Note { at_ns: 0, dur_ns: 1, midi: 46.0, vel: 0.8 }
+    let shut = Note { at_ns: 100_000_000, dur_ns: 1, midi: 42.0, vel: 0.05 }
+    let free = DrumKit {}.play([open], 1_000_000_000, 7)
+    let choked = DrumKit {}.play([open, shut], 1_000_000_000, 7)
+    assert energy(choked, 9_600, 24_000) < 0.05 * energy(free, 9_600, 24_000)
+}

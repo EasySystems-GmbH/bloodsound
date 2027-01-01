@@ -1,0 +1,87 @@
+/// When the Saints Go Marching In, for grand piano, bass and drums. Traditional; arranged in F major, swing.
+namespace bloodsound.when_the_saints
+
+@derive(Copy)
+priv struct Saints { bpm: f64, drums: f64, room: f64 }
+
+priv const TUNE: str =
+    "C5:w | r:q F4:q A4:q Bb4:q | C5:w | r:q F4:q A4:q Bb4:q | C5:h A4:h | F4:h A4:h | G4:w | r:q A4:q A4:q G4:q | F4:h. F4:q | A4:h C5:q C5:q | C5:q. Bb4:e Bb4:h | r:h A4:q Bb4:q | C5:h A4:h | F4:h G4:h | F4:w | r:q F4:q' A4:q' Bb4:q'"
+priv const SHOUT: str =
+    "f [A4 C5 F5]:h> r:q [A4 C5]:q' | r:q F4:q A4:q Bb4:q | [A4 C5 F5]:h> r:q [A4 C5]:q' | r:q F4:q A4:q Bb4:q | [F4 A4 C5]:h [C4 F4 A4]:h | [A3 C4 F4]:h [C4 F4 A4]:h | [Bb3 E4 G4]:h> r:q [Bb3 E4 G4]:q' | r:q A4:q A4:q G4:q | [A3 C4 F4]:h. F4:q | [C4 F4 A4]:h [Eb4 A4 C5]:q [Eb4 A4 C5]:q | [F4 Bb4 D5]:q.> Bb4:e [D4 F4 Bb4]:h | r:h A4:q Bb4:q | ff [F4 A4 C5]:h> [C4 F4 A4]:h> | [A3 D4 F4]:h> [Bb3 E4 G4]:h> | [A3 C4 F4]:q' r:q r:q [A4 C5 F5]:q> | r:w"
+
+priv const COMP: str =
+    "mp r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [E3 Bb3]:q' r:q [E3 Bb3]:q' | r:q [E3 Bb3]:q' r:q [E3 Bb3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [D3 Ab3]:q' r:q [D3 Ab3]:q' | r:q [D3 Ab3]:q' r:q [D3 Ab3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [D3 A3]:q' r:q [E3 Bb3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:h"
+priv const COMP_END: str =
+    "mp r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [Eb3 G3]:q' r:q [Eb3 G3]:q' | r:q [E3 G3]:q' r:q [E3 G3]:q' | r:q [E3 Bb3]:q' r:q [E3 Bb3]:q' | r:q [C3 Eb3]:q' r:q [C3 Eb3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [D3 Ab3]:q' r:q [D3 Ab3]:q' | r:q [D3 Ab3]:q' r:q [D3 Ab3]:q' | r:q [Eb3 A3]:q' r:q [Eb3 A3]:q' | r:q [C3 F3]:q' r:q [C3 E3]:q' | f [F2 C3 Eb3]:q' r:q r:q [F2 C3 A3]:q> | r:w"
+
+priv const TWO_BEAT: str =
+    "F1:h C2:h | F1:h C2:h | F1:h C2:h | F1:h C2:h | F1:h C2:h | F1:h D2:h | C2:h G1:h | C2:h E2:h | F1:h C2:h | F1:h A1:h | Bb1:h F1:h | Bb1:h B1:h | C2:h A1:h | D2:h C2:h | F1:h C2:h | F1:q' r:q r:h"
+priv const WALK: str =
+    "F1:q A1:q C2:q D2:q | F2:q D2:q C2:q A1:q | F1:q A1:q C2:q D2:q | F2:q Eb2:q D2:q C2:q | F1:q A1:q C2:q A1:q | D2:q C2:q A1:q Ab1:q | G1:q Bb1:q C2:q D2:q | E2:q D2:q C2:q E2:q | F2:q C2:q A1:q C2:q | F1:q G1:q A1:q F1:q | Bb1:q D2:q F2:q D2:q | Bb1:q Ab1:q Bb1:q B1:q | C2:q F2:q E2:q Eb2:q | D2:q A1:q C2:q E2:q | F1:q' r:q r:q F1:q' | r:w"
+
+impl bloodsound.Composer for Saints {
+    fn bind(mut p: bloodsound.PieceParams) -> Saints fails { bloodsound.Error } {
+        Saints {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 176.0, min: 90.0, max: 240.0, help: "Quarter notes per minute" })?
+            drums: p.float(bloodsound.FloatParam { name: "drums", initial: 0.0, min: -18.0, max: 9.0, unit: "dB", help: "Drum level" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.10, min: 0.0, max: 0.5, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Saints) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let intro = form.push("Drums", 4u32)
+        let first = form.push("Tune", 16u32)
+        let shout = form.push("Shout", 16u32)
+
+        let right = bloodsound.Part.new()
+        right.write(form, intro.last, "mf r:q F4:q A4:q Bb4:q")?
+        right.write(form, first.first, "mf $TUNE")?
+        right.write(form, shout.first, SHOUT)?
+        right.humanize(6.0, 0.04, 31)
+        let left = bloodsound.Part.new()
+        left.write(form, first.first, COMP)?
+        left.write(form, shout.first, COMP_END)?
+        left.humanize(7.0, 0.04, 32)
+        let bass = bloodsound.Part.new()
+        bass.write(form, first.first, "mf $TWO_BEAT")?
+        bass.write(form, shout.first, "f $WALK")?
+        bass.humanize(6.0, 0.05, 33)
+
+        // Twelve steps to the bar: swung eighths are steps 1, 3, 4, 6 and so on.
+        let kit = bloodsound.Part.new()
+        kit.drum(form, intro, bloodsound.Drum.Snare, "X.oo.xo.oX.o | x.oo.xo.oX.o | X.oo.xo.oX.o | X..x.xX.....")?
+        kit.drum(form, intro, bloodsound.Drum.Kick, "x.....x..... | x.....x..x.. | x.....x..... | x.....X.....")?
+        kit.drum(form, first, bloodsound.Drum.ClosedHat, "...x.....x..")?
+        kit.drum(form, first, bloodsound.Drum.Kick, "x.....x.....")?
+        kit.drum(form, first, bloodsound.Drum.Snare, "...o.o...o.. | ...o.o...x.o | ...o.o...o.. | ...o.o.o.x.x")?
+        kit.drum(form, first, bloodsound.Drum.Ride, "x..o..x..o.o")?
+        // A one-bar fill leads into the shout.
+        let fill = bloodsound.BarSpan { first: first.last, last: first.last }
+        kit.drum(form, fill, bloodsound.Drum.HighTom, "......xxx...")?
+        kit.drum(form, fill, bloodsound.Drum.LowTom, ".........xxX")?
+        let body = bloodsound.BarSpan { first: shout.first, last: shout.last - 2u32 }
+        kit.drum(form, body, bloodsound.Drum.Ride, "x..x.xx..x.x")?
+        kit.drum(form, body, bloodsound.Drum.ClosedHat, "...x.....x..")?
+        kit.drum(form, body, bloodsound.Drum.Snare, "...x....oX.. | ...x.o...X.o | ...x....oX.. | ...x.oo.oX.x")?
+        kit.drum(form, body, bloodsound.Drum.Kick, "x.....x..... | x.....x....x")?
+        kit.drum(form, body, bloodsound.Drum.Crash, "X........... | ............ | ............ | ............ | ............ | ............ | ............ | ............")?
+        let last = bloodsound.BarSpan { first: shout.last - 1u32, last: shout.last - 1u32 }
+        kit.drum(form, last, bloodsound.Drum.Kick, "X........X..")?
+        kit.drum(form, last, bloodsound.Drum.Snare, "X..xxxXoo...")?
+        kit.drum(form, last, bloodsound.Drum.Crash, ".........X..")?
+        kit.humanize(4.0, 0.05, 34)
+
+        let room = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 1.1 }
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: 0.75 }, bloodsound.BusOptions { fx: room, gain_db: 5.0 })
+        mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: 0.55 }, bloodsound.BusOptions { fx: room, gain_db: 2.0, pan: -0.15 })
+        mix.play("bass", bass.notes.view_of(), bloodsound.PluckedString { damping: 0.42, bright: 0.30, pick_pos: 0.40 }, bloodsound.BusOptions { gain_db: -2.5, fx: bloodsound.Fx { low_pass_hz: .Some(2600.0) } })
+        mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { fx: room, gain_db: -7.0 + c.drums.to_f32() })
+        bloodsound.Piece { title: "When the Saints", form, mix, target: bloodsound.Target { lufs: -16.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Saints>(std.os.args()) }
+}

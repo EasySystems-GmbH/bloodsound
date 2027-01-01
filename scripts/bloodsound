@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# The studio's front door. Run from anywhere; paths you pass are relative to where you stand.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HERE="$PWD"
+BLOOD_SHA="$(tr -d '[:space:]' < "$ROOT/scripts/BLOOD_SHA")"
+BLOOD="$ROOT/.toolchain/blood-0.0.30-${BLOOD_SHA:0:9}/bin/blood"
+
+usage() {
+  cat <<'EOF'
+usage: bloodsound <command>
+
+  setup                      install the pinned Blood toolchain and packages
+  list                       list the pieces
+  catalog <words>            search instruments, effects and helpers by name or contract
+  verify <piece> [flags]     build, measure, print findings; exits 1 unless CLEAN
+  render <piece> [FILE]      write the master (.wav, or .mp3/.m4a/.flac through ffmpeg)
+  play <piece>               render and play it
+  picture <piece> [FILE]     draw waveform, spectrogram, piano roll and bus activity
+  notes <piece>              print every written note with bar, beat, pitch and velocity
+  params <piece>             list the controls --set accepts
+  stems <piece> [DIR]        write one WAV per bus
+  inspect <file.wav>         measure any WAV, e.g. a reference track
+  new <name>                 start a piece from the template
+  check                      type-check, lint, test and verify every piece
+  test | lint | dag          one of those on its own
+
+Every piece command passes extra flags on, e.g. --set bpm=90, --only left, --json.
+EOF
+}
+
+die() { echo "bloodsound: $*" >&2; exit 2; }
+
+need_toolchain() { [[ -x "$BLOOD" ]] || die "no toolchain yet; run ./scripts/bloodsound setup"; }
+
+pieces() { (cd "$ROOT" && find src/examples -name '*.blood' | sort); }
+
+# find_piece NAME -> source path relative to the root
+find_piece() {
+  local hit
+  hit="$(pieces | grep -E "/$1\.blood$" || true)"
+  [[ "$1" =~ ^[a-z0-9_]+$ && -n "$hit" ]] || die "no piece '$1'; run ./scripts/bloodsound list"
+  echo "$hit"
+}
+
+build() {
+  need_toolchain
+  local src; src="$(find_piece "$1")"
+  mkdir -p "$ROOT/target"
+  (cd "$ROOT" && "$BLOOD" build "$src" -o "target/$1") >&2
+}
+
+absolute() { case "$1" in /*) echo "$1" ;; *) echo "$HERE/$1" ;; esac; }
+
+# The optional output path is the first argument after the piece that is not a flag.
+run_piece() {
+  local piece="$1"; shift
+  build "$piece"
+  "$ROOT/target/$piece" "$@"
+}
+
+render() {
+  local piece="$1" out="$2"; shift 2
+  case "$out" in
+    *.wav) run_piece "$piece" --render "$out" "$@" ;;
+    *.mp3|*.m4a|*.flac)
+      command -v ffmpeg >/dev/null || die "writing ${out##*.} needs ffmpeg; use .wav instead"
+      local wav="$ROOT/target/$piece.encode.wav"
+      run_piece "$piece" --render "$wav" "$@"
+      local codec=(-c:a libmp3lame -q:a 1)
+      [[ "$out" == *.m4a ]] && codec=(-c:a aac -b:a 256k)
+      [[ "$out" == *.flac ]] && codec=(-c:a flac)
+      mkdir -p "$(dirname "$out")"
+      ffmpeg -v error -y -i "$wav" "${codec[@]}" "$out"
+      rm -f "$wav" ;;
+    *) die "'$out' must end in .wav, .mp3, .m4a or .flac" ;;
+  esac
+  echo "$out" >&2
+}
+
+# No batch may use a later one: core < music < verify < host < cli and examples.
+dag() {
+  need_toolchain
+  local edges
+  edges="$(cd "$ROOT" && "$BLOOD" map src --deps --limit 500)"
+  awk '
+    function rank(p) {
+      if (p ~ /^src\/core/) return 1
+      if (p ~ /^src\/music/) return 2
+      if (p ~ /^src\/verify/) return 3
+      if (p ~ /^src\/host/) return 4
+      if (p ~ /^src\//) return 5
+      return 0
+    }
+    $2 == "->" && rank($1) { seen++; if (rank($1) < rank($3)) { print "backward: " $1 " -> " $3; bad = 1 } }
+    END { if (!seen) { print "dag: no edges found"; exit 1 } if (bad) exit 1; print "ok: dag (" seen " edges)" }
+  ' <<<"$edges"
+}
+
+lint() { need_toolchain; (cd "$ROOT" && "$BLOOD" lint src tools); }
+tests() { need_toolchain; (cd "$ROOT" && "$BLOOD" test src && "$BLOOD" test tools); }
+
+check() {
+  need_toolchain
+  (cd "$ROOT" && "$BLOOD" check src && "$BLOOD" check tools)
+  lint
+  dag
+  tests
+  local src name failed=0
+  while read -r src; do
+    name="$(basename "$src" .blood)"
+    echo "== $name"
+    run_piece "$name" --verify || failed=1
+  done < <(pieces)
+  [[ $failed == 0 ]] || die "at least one piece is not CLEAN"
+}
+
+new_piece() {
+  [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]] || die "a piece name is lower_snake_case"
+  [[ -z "$(pieces | grep -E "/$1\.blood$" || true)" ]] || die "'$1' already exists"
+  local to="$ROOT/src/examples/flagship/$1.blood"
+  sed "s/PIECE_NAME/$1/g" "$ROOT/skills/bloodsound/examples/template.blood" > "$to"
+  echo "src/examples/flagship/$1.blood"
+}
+
+command="${1:-help}"; [[ $# -gt 0 ]] && shift
+case "$command" in
+  setup) exec "$ROOT/scripts/install-toolchain.sh" "$@" ;;
+  list)
+    pieces | while read -r f; do printf '%-24s %s\n' "$(basename "$f" .blood)" "$(sed -n '1s|^/// ||p' "$ROOT/$f")"; done ;;
+  catalog)
+    need_toolchain
+    (cd "$ROOT" && mkdir -p target && "$BLOOD" build tools/catalog.blood -o target/catalog >/dev/null && ./target/catalog "$@") ;;
+  inspect)
+    need_toolchain; [[ $# -gt 0 ]] || die "inspect needs a WAV file"
+    (cd "$ROOT" && mkdir -p target && "$BLOOD" build src/cli/inspect.blood -o target/inspect >/dev/null)
+    "$ROOT/target/inspect" "$@" ;;
+  new) [[ $# == 1 ]] || die "new needs one name"; new_piece "$1" ;;
+  verify|notes|params)
+    [[ $# -gt 0 ]] || die "$command needs a piece"
+    piece="$1"; shift; run_piece "$piece" "--$command" "$@" ;;
+  render|picture|stems)
+    [[ $# -gt 0 ]] || die "$command needs a piece"
+    piece="$1"; shift
+    case "$command" in render) out="$ROOT/renders/$piece.wav" ;; picture) out="$ROOT/renders/$piece.png" ;; stems) out="$ROOT/renders/$piece" ;; esac
+    if [[ $# -gt 0 && "$1" != -* ]]; then out="$(absolute "$1")"; shift; fi
+    if [[ "$command" == render ]]; then render "$piece" "$out" "$@"; else run_piece "$piece" "--$command" "$out" "$@"; echo "$out" >&2; fi ;;
+  play)
+    [[ $# -gt 0 ]] || die "play needs a piece"
+    piece="$1"; shift; out="$ROOT/renders/$piece.wav"; render "$piece" "$out" "$@"
+    if command -v afplay >/dev/null; then afplay "$out"
+    elif command -v ffplay >/dev/null; then ffplay -v error -nodisp -autoexit "$out"
+    else die "no player found (afplay or ffplay); the file is $out"; fi ;;
+  check) check ;;
+  test) tests ;;
+  lint) lint ;;
+  dag) dag ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; die "unknown command '$command'" ;;
+esac

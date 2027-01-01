@@ -1,0 +1,26 @@
+/// A plain RGB raster for the sound picture.
+namespace bloodsound
+
+struct Canvas { w: u64, h: u64, rgba: Vec<u8> }
+
+@derive(Copy)
+struct Rect { x: u64, y: u64, w: u64, h: u64 }
+
+fn Canvas.new(w: u64, h: u64, paper: [u8; 3]) -> Canvas {
+    let c = Canvas { w, h, rgba: Vec.filled(w * h * 4, 255u8) }
+    c.fill(Rect { x: 0, y: 0, w, h }, paper, 1.0)
+    c
+}
+
+/// Blends `ink` over `r`, clipped to the canvas.
+fn Canvas.fill(mut c: Canvas, r: Rect, ink: [u8; 3], alpha: f32) {
+    for y in r.y..std.num.min(r.y + r.h, c.h) {
+        for x in r.x..std.num.min(r.x + r.w, c.w) {
+            let at = (y * c.w + x) * 4
+            for k in 0..3 {
+                let old = c.rgba[at + k].to_f32()
+                c.rgba[at + k] = (old + (ink[k].to_f32() - old) * alpha + 0.5).to_u8()
+            }
+        }
+    }
+}

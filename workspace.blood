@@ -1,0 +1,12 @@
+/// `bloodsound`: deterministic code-first music and sound studio on `pkg/audio`
+/// (pinned gitignored snapshot, never forked).
+Workspace {
+    toolchain: "0.0.30"
+    members: [
+        "pkg/audio",
+        "pkg/audio/sfx",
+        "pkg/image",
+        "src",
+        "tools",
+    ]
+}

@@ -1,0 +1,20 @@
+/// `bloodsound`: deterministic code-first music, score, and sound-effect studio.
+Package {
+    name: "bloodsound"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "audio" }
+        Dep { name: "audio.sfx" }
+        Dep { name: "image" }
+    ]
+    /// Compile-time DAG: each batch names only itself and earlier batches
+    /// (`./scripts/bloodsound dag` checks it with `blood map src --deps`).
+    batches: [
+        Batch { name: "core", include: ["src/core/*.blood"] }
+        Batch { name: "music", include: ["src/music/*.blood"] }
+        Batch { name: "verify", include: ["src/verify/*.blood"] }
+        Batch { name: "host", include: ["src/host/*.blood"] }
+        Batch { name: "leaf", marks: [.Leaf], include: ["src/examples/**/*.blood", "src/cli/*.blood"] }
+    ]
+}

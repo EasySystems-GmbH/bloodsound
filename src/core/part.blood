@@ -1,0 +1,228 @@
+/// Written music. A `Part` reads note names and note values, checks every bar line, and places the
+/// result on the form's performance clock.
+///
+///     part.write(0, "mf C4:e. C4:s | D4:q C4:q F4:q | E4:h r:q")
+///
+/// | Token | Meaning |
+/// |---|---|
+/// | `C4:q` | pitch, octave, value. `C4` is middle C; accidentals are `#` and `b`, always written out |
+/// | `w h q e s t` | whole, half, quarter, eighth, sixteenth, thirty-second |
+/// | `q.` `h+e` | dotted; values tied together |
+/// | `[C4 E4 G4]:h` | chord |
+/// | `r:q` | rest |
+/// | `C4:q>` `C4:q'` `C4:q_` | accent, staccato, tenuto |
+/// | `pp p mp mf f ff` | dynamic, until the next one |
+/// | `*` | pedal change: damp everything, press again |
+/// | `\|` | bar line; the bar before it must be exactly full |
+namespace bloodsound
+
+pub struct Part {
+    pub notes: Vec<Note>
+    /// Instants marked `*`, for instruments with a sustain pedal.
+    pub pedal_ns: Vec<u64>
+    /// Sounding share of the written value for unmarked notes.
+    pub gate: f64 = 0.95
+}
+
+pub fn Part.new() -> Part {
+    Part { notes: [], pedal_ns: [] }
+}
+
+priv const BEAT_EPS: f64 = 0.0001
+
+/// Semitone of an upper-case note letter above C.
+priv fn letter_semitone(b: u8) -> Option<i32> {
+    if b == 'C' { .Some(0i32) } else if b == 'D' { .Some(2i32) } else if b == 'E' { .Some(4i32) }
+    else if b == 'F' { .Some(5i32) } else if b == 'G' { .Some(7i32) } else if b == 'A' { .Some(9i32) }
+    else if b == 'B' { .Some(11i32) } else { .None }
+}
+
+/// `"Bb3"` to MIDI `58`. `.None` for anything that is not a playable note name.
+pub fn parse_pitch(name: str) -> Option<u8> {
+    if name.len() < 2 { return .None }
+    let .Some(base) = letter_semitone(name.byte(0)) else { return .None }
+    let semitone = base
+    let i: u64 = 1
+    while i < name.len() && (name.byte(i) == '#' || name.byte(i) == 'b') {
+        semitone += if name.byte(i) == '#' { 1i32 } else { -1i32 }
+        i += 1
+    }
+    if i + 1 != name.len() || name.byte(i) < '0' || name.byte(i) > '9' { return .None }
+    let midi = ((name.byte(i) - '0').to_i32() + 1i32) * 12i32 + semitone
+    if midi < 12i32 || midi > 120i32 { .None } else { .Some(midi.to_u8()) }
+}
+
+/// MIDI to a name, spelling black keys as flats.
+pub fn pitch_name(midi: u8) -> str {
+    let names: [str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+    let octave = (midi / 12u8).to_i32() - 1i32
+    "${names[(midi % 12u8).to_u64()]}$octave"
+}
+
+/// `"q."` to `1.5` beats; `+` ties values together.
+priv fn parse_beats(text: str) -> Option<f64> {
+    let total: f64 = 0.0
+    for piece in text.split("+") {
+        if piece.is_empty() { return .None }
+        let b = piece.byte(0)
+        let v: f64 = if b == 'w' { 4.0 } else if b == 'h' { 2.0 } else if b == 'q' { 1.0 } else if b == 'e' { 0.5 }
+            else if b == 's' { 0.25 } else if b == 't' { 0.125 } else { return .None }
+        if piece.len() == 2 && piece.byte(1) == '.' { v *= 1.5 } else if piece.len() != 1 { return .None }
+        total += v
+    }
+    .Some(total)
+}
+
+priv fn dynamic_vel(word: str) -> Option<f32> {
+    if word == "pp" { .Some(0.26) } else if word == "p" { .Some(0.38) } else if word == "mp" { .Some(0.50) }
+    else if word == "mf" { .Some(0.62) } else if word == "f" { .Some(0.78) } else if word == "ff" { .Some(0.94) } else { .None }
+}
+
+/// Splits on spaces, keeping `[..]` chords whole.
+priv fn tokens(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let inside = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let gap = b == ' ' || b == '\n' || b == '\t'
+        if gap && !inside {
+            if cur.len() > 0 { out.push(std.mem.take(mut cur)) }
+            continue
+        }
+        if b == '[' { inside = true }
+        if b == ']' { inside = false }
+        if b < 128u8 { cur.push_byte(b) } else { cur.push("?") }
+    }
+    if cur.len() > 0 { out.push(move cur) }
+    out
+}
+
+priv fn bad_token(token: str, bar: u32, why: str) -> Error {
+    err(ErrorKind.Music, "bar $bar, '$token': $why")
+}
+
+/// The pitch names in `C4` or `[C4 E4 G4]`.
+priv fn pitch_names(head: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !(head.starts_with("[") && head.ends_with("]")) {
+        out.push(head.clone())
+        return out
+    }
+    let inner = head[1..head.len() - 1].clone()
+    for w in inner.split(" ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+/// Writes `text` from the start of `bar` (`0` is the pickup). Fails on an unknown token, a bar that is
+/// not exactly full, or music past the end of the form.
+pub fn Part.write(mut p: Part, form: Form, bar: u32, text: str) fails { Error } {
+    let meter = form.grid.beats_per_bar.to_f64()
+    let at_bar = bar
+    let beat: f64 = 0.0
+    let vel: f32 = 0.62
+    for token in tokens(text) {
+        let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
+        if token == "|" {
+            if (beat - full).abs() > BEAT_EPS {
+                fail err(ErrorKind.Music, "bar $at_bar holds $beat beats, expected $full")
+            }
+            at_bar += 1u32
+            beat = 0.0
+            continue
+        }
+        if token == "*" { p.pedal_ns.push(form.at_ns(at_bar, beat + 1.0)); continue }
+        if dynamic_vel(token) is .Some(v) { vel = v; continue }
+        let colon = token.find(":") ?? 0
+        if colon == 0 { fail bad_token(token, at_bar, "expected PITCH:VALUE, r:VALUE, a dynamic, * or |") }
+        let head = token[0..colon].clone()
+        let value = token[colon + 1..token.len()].clone()
+        let gate = p.gate
+        let hit = vel
+        if value.ends_with(">") { hit = std.num.min(vel * 1.22, 1.0) } else if value.ends_with("'") { gate = 0.45 }
+        else if value.ends_with("_") { gate = 1.0 }
+        if value.ends_with(">") || value.ends_with("'") || value.ends_with("_") { value = value[0..value.len() - 1].clone() }
+        let .Some(beats) = parse_beats(value) else {
+            fail bad_token(token, at_bar, "unknown note value; use w h q e s t, a dot, or + to tie")
+        }
+        if beat + beats > full + BEAT_EPS {
+            fail bad_token(token, at_bar, "runs past the bar line: ${beat + beats} of $full beats")
+        }
+        if at_bar > form.bars() { fail bad_token(token, at_bar, "the form has only ${form.bars()} bars") }
+        if head != "r" {
+            let names = pitch_names(head)
+            let from = form.at_ns(at_bar, beat + 1.0)
+            let until = form.at_ns(at_bar, beat + 1.0 + beats)
+            for name in names {
+                if name.is_empty() { continue }
+                let .Some(midi) = parse_pitch(name) else { fail bad_token(token, at_bar, "'$name' is not a note name such as C4, F#3 or Bb5") }
+                p.notes.push(Note { at_ns: from, dur_ns: ((until - from).to_f64() * gate).to_u64(), midi: midi.to_f32(), vel: hit })
+            }
+        }
+        beat += beats
+    }
+    let full = if at_bar == 0u32 { form.pickup_beats } else { meter }
+    if beat > 0.0 && (beat - full).abs() > BEAT_EPS {
+        fail err(ErrorKind.Music, "bar $at_bar holds $beat beats, expected $full; fill it with rests")
+    }
+}
+
+/// Moves each onset by up to `ms` and each velocity by up to `spread`, the same way for the same seed.
+/// The first note stays put.
+pub fn Part.humanize(mut p: Part, ms: f32, spread: f32, seed: u64) {
+    let rng = seed | 1
+    for i in 1..std.num.max(p.notes.len(), 1) {
+        let n = p.notes[i]
+        let late = (audio.rng_bipolar(mut rng) * ms).to_f64() * 1.0e6
+        let shifted = std.num.max(n.at_ns.to_f64() + late, 0.0).to_u64()
+        p.notes[i].at_ns = shifted
+        p.notes[i].vel = std.num.clamp(n.vel + audio.rng_bipolar(mut rng) * spread, 0.05, 1.0)
+    }
+}
+
+/// Transposes every note.
+pub fn Part.transpose(mut p: Part, semitones: f32) {
+    for i in 0..p.notes.len() { p.notes[i].midi += semitones }
+}
+
+test "part: pitch names" {
+    assert parse_pitch("C4") == .Some(60u8)
+    assert parse_pitch("Bb3") == .Some(58u8)
+    assert parse_pitch("F#5") == .Some(78u8)
+    assert parse_pitch("H4") is .None
+    assert parse_pitch("C") is .None
+    assert pitch_name(58u8) == "Bb3"
+    for m in 21..109 { assert parse_pitch(pitch_name(m.to_u8())) == .Some(m.to_u8()) }
+}
+
+test "part: values, ties, chords and dynamics" {
+    let f = Form.meter(60.0, 3u32)
+    let _ = f.push("A", 2u32)
+    let p = Part.new()
+    p.write(f, 1, "pp C4:q. D4:e E4:q | ff [C4 E4 G4]:h+e r:e")?
+    assert p.notes.len() == 6
+    assert p.notes[1].at_ns == 1_500_000_000u64
+    assert p.notes[5].at_ns == 3_000_000_000u64
+    assert p.notes[5].midi == 67.0
+    assert p.notes[5].vel > p.notes[0].vel
+}
+
+test "part: a short bar, a long bar and a typo fail" {
+    let f = Form.meter(60.0, 3u32)
+    let _ = f.push("A", 2u32)
+    let p = Part.new()
+    assert (try p.write(f, 1, "C4:q D4:q | E4:h.")) is .Err(_)
+    assert (try p.write(f, 1, "C4:h D4:h")) is .Err(_)
+    assert (try p.write(f, 1, "X4:h.")) is .Err(_)
+    assert (try p.write(f, 3, "C4:h.")) is .Err(_)
+}
+
+test "part: the pickup bar is bar 0" {
+    let f = Form.meter(60.0, 3u32)
+    f.pickup_beats = 1.0
+    let _ = f.push("A", 1u32)
+    let p = Part.new()
+    p.write(f, 0, "C4:e. C4:s | D4:h.")?
+    assert p.notes[1].at_ns == 750_000_000u64
+    assert p.notes[2].at_ns == 1_000_000_000u64
+}

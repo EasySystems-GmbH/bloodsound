@@ -1,0 +1,49 @@
+/// File output. Everything below this batch works on values.
+namespace bloodsound
+
+/// Services a piece executable needs.
+pub layer StudioHost = {
+    std.sys.SystemFs,
+    std.sys.SystemEnv,
+    std.sys.SystemStdio,
+}
+
+priv fn write_file(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    let dir = std.path.parent(path) ?? ""
+    try {
+        if dir.len() > 0 { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write(path, bytes)?
+    } catch {
+        std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot write '$path'")
+    }
+}
+
+/// Writes stereo PCM with `bits` of 16 or 24.
+pub fn write_wav(path: str, buf: audio.Buffer, bits: u64) needs { std.sys.Fs } fails { Error } {
+    let bytes = try { if bits == 24 { audio.encode_wav_i24(buf)? } else { audio.encode_wav_i16(buf)? } } catch {
+        audio.Error { .. } => fail err(ErrorKind.Audio, "cannot encode '$path': non-finite or empty audio")
+    }
+    write_file(path, move bytes)?
+}
+
+pub fn write_png(path: str, img: image.Image) needs { std.sys.Fs } fails { Error } {
+    let bytes = try { image.png_encode(img)? } catch {
+        _ => fail err(ErrorKind.Io, "cannot encode '$path' as PNG")
+    }
+    write_file(path, move bytes)?
+}
+
+/// Reads a WAV and brings it to 48 kHz stereo.
+pub fn read_wav(path: str) -> audio.Buffer needs { std.sys.Fs } fails { Error } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot read '$path'")
+    }
+    let src = try { audio.decode_wav(bytes.view_of())? } catch {
+        audio.Error { .. } => fail err(ErrorKind.Audio, "'$path' is not a WAV this studio can decode")
+    }
+    if src.sample_rate == audio.SR { return src }
+    let ns = audio.frame_to_ns(src.frames(), src.sample_rate)
+    let tr = audio.sfx.Track.new(ns, audio.SR)
+    tr.mix_buffer(src, 0, 0.0)
+    audio.sfx.Track.to_buffer(move tr)
+}

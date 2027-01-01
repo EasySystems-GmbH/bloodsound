@@ -1,0 +1,97 @@
+/// The command line every piece executable shares: `run<MyPiece>(args)`.
+namespace bloodsound
+
+@derive(cli.Command)
+pub struct PieceCli {
+    @cli.Command(long: "verify", help: "Measure the piece and print findings; exits 1 unless CLEAN")
+    pub verify: bool
+    @cli.Command(short: "o", long: "render", value_name: "FILE.wav", help: "Write the master")
+    pub render: Option<str>
+    @cli.Command(long: "stems", value_name: "DIR", help: "Write every bus, unmastered, as DIR/<bus>.wav")
+    pub stems: Option<str>
+    @cli.Command(long: "picture", value_name: "FILE.png", help: "Draw waveform, spectrogram, piano roll and bus activity")
+    pub picture: Option<str>
+    @cli.Command(long: "notes", help: "Print every written note: bus, bar, beat, time, pitch, velocity")
+    pub notes: bool
+    @cli.Command(long: "params", help: "List the controls --set accepts, then exit")
+    pub params: bool
+    @cli.Command(long: "set", value_name: "NAME=VALUE", help: "Change a control; repeatable")
+    pub sets: Vec<str>
+    @cli.Command(long: "only", value_name: "BUS", help: "Solo a bus; repeatable")
+    pub only: Vec<str>
+    @cli.Command(long: "without", value_name: "BUS", help: "Mute a bus; repeatable")
+    pub without: Vec<str>
+    @cli.Command(long: "section", value_name: "NAME", help: "With --render, write just this section of the master")
+    pub section: Option<str>
+    @cli.Command(long: "bits", help: "WAV depth, 16 or 24", default: "24")
+    pub bits: u64
+    @cli.Command(long: "json", help: "Machine-readable --verify, --notes and --params")
+    pub json: bool
+}
+
+/// Parses `args`, composes the piece once and performs every requested output.
+pub fn run<C: Composer>(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = try { cli.parse_versioned<PieceCli>("bloodsound", "0.1.0", args)? } catch { u => return cli.report(u) }
+    try { perform<C>(opts)? } catch {
+        Error { kind, detail } => {
+            std.sys.Stdio.eprintln("bloodsound: $detail")
+            if kind is .Cli { 2u8 } else { 1u8 }
+        }
+    }
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { Error } {
+    let _ = try { std.sys.Stdio.write_out_or_broken_pipe("$text\n")? } catch {
+        std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot write to stdout")
+    }
+}
+
+priv fn perform<C: Composer>(opts: PieceCli) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    if opts.bits != 16 && opts.bits != 24 { fail err(ErrorKind.Cli, "--bits must be 16 or 24") }
+    let params = PieceParams.new(opts.sets.clone())
+    let composer = C.bind(mut params)?
+    params.check()?
+    if opts.params {
+        say(if opts.json { params.to_json() } else { params.to_text() })?
+        return 0u8
+    }
+    let piece = composer.compose()?
+    if opts.only.len() > 0 { piece.mix.select(opts.only.view_of(), true)? }
+    if opts.without.len() > 0 { piece.mix.select(opts.without.view_of(), false)? }
+    if opts.notes { say(if opts.json { piece.notes_json() } else { piece.notes_text() })? }
+    if opts.stems is .Some(dir) {
+        for b in piece.mix.buses { write_wav(std.path.join(dir, "${b.name}.wav"), b.audio, opts.bits)? }
+    }
+    let wants_master = opts.verify || opts.render.is_some() || opts.picture.is_some()
+    if !wants_master {
+        if !opts.notes && opts.stems.is_none() { fail err(ErrorKind.Cli, "nothing to do; try --verify, --render out.wav, --picture out.png, --notes or --params") }
+        return 0u8
+    }
+    let master = piece.bounce()
+    if opts.render is .Some(path) {
+        let out = if opts.section is .Some(name) { excerpt(piece, master, name)? } else { master.clone() }
+        write_wav(path, out, opts.bits)?
+    }
+    if opts.picture is .Some(path) { write_png(path, sound_picture(piece, master))? }
+    if opts.verify {
+        let v = inspect(piece, master)
+        say(if opts.json { v.to_json() } else { v.to_text() })?
+        return if v.clean() { 0u8 } else { 1u8 }
+    }
+    0u8
+}
+
+/// One section cut from the master, with 5 ms edges.
+priv fn excerpt(piece: Piece, master: audio.Buffer, name: str) -> audio.Buffer fails { Error } {
+    let span = piece.form.find(name)?
+    let from = audio.ns_to_frame(piece.form.start_ns(span), audio.SR)
+    let to = std.num.min(audio.ns_to_frame(piece.form.end_ns(span), audio.SR), master.frames())
+    let out = audio.Buffer.silent(audio.SR, to - std.num.min(from, to))
+    let n = out.frames()
+    for i in 0..n {
+        let edge = std.num.min(std.num.min(i, n - 1 - i).to_f32() / 240.0, 1.0)
+        out.samples[i * 2] = master.samples[(from + i) * 2] * edge
+        out.samples[i * 2 + 1] = master.samples[(from + i) * 2 + 1] * edge
+    }
+    out
+}

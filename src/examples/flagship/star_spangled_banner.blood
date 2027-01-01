@@ -1,0 +1,75 @@
+/// The Star-Spangled Banner, for solo piano. Tune by John Stafford Smith (c. 1773), public domain;
+/// arranged in B-flat major, 3/4.
+namespace bloodsound.star_spangled_banner
+
+@derive(Copy)
+priv struct Anthem { bpm: f64, room: f64, bright: f64 }
+
+// Each string is one eight-bar phrase (the last adds a bar to ring out). `*` lifts the pedal.
+priv const PICKUP: str = "mf F4:e. D4:s"
+priv const FIRST: str =
+    "Bb3:q D4:q F4:q | Bb4:h D5:e. C5:s | Bb4:q D4:q E4:q | F4:h F4:e F4:e | D5:q. C5:e Bb4:q | A4:h G4:e. A4:s | Bb4:q Bb4:q F4:q | D4:q Bb3:q F4:e. D4:s"
+priv const SECOND: str =
+    "mf Bb3:q D4:q F4:q | [D4 Bb4]:h [F4 D5]:e. C5:s | [D4 Bb4]:q D4:q E4:q | F4:h F4:e F4:e | [F4 D5]:q. C5:e [D4 Bb4]:q | [C4 A4]:h G4:e. A4:s | [D4 Bb4]:q [D4 Bb4]:q F4:q | D4:q Bb3:q mp D5:e D5:e"
+priv const ROCKETS: str =
+    "mp D5:q Eb5:q F5:q | [Bb4 F5]:h Eb5:e D5:e | C5:q D5:q Eb5:q | [A4 Eb5]:h mf Eb5:q | [F4 D5]:q. C5:e Bb4:q | [C4 A4]:h G4:e. A4:s | [D4 Bb4]:q D4:q E4:q | F4:h mf F4:q"
+priv const LAST: str =
+    "f [D4 Bb4]:q [D4 Bb4]:q [D4 Bb4]:e A4:e | [Eb4 G4]:q [Eb4 G4]:q [Eb4 G4]:q | [Eb4 C5]:q Eb5:e D5:e C5:e Bb4:e | [D4 Bb4]:q [C4 A4]:q mf F4:e. F4:s | f [D4 F4 Bb4]:q. C5:e D5:e Eb5:e | ff [Bb4 D5 F5]:h> Bb4:e C5:e | [F4 Bb4 D5]:q.> Eb5:e [Eb4 A4 C5]:q | [D4 F4 Bb4]:h. | r:h."
+
+priv const LEFT_VERSE: str =
+    "* [Bb2 F3]:q r:q [Bb2 D3]:q | * Bb1:q [F3 Bb3]:q [F3 Bb3]:q | * G2:q [D3 Bb3]:q * [C3 G3 Bb3]:q | * F2:q [C3 A3]:q [C3 A3]:q | * Bb2:q [F3 D4]:q [F3 D4]:q | * F2:q [C3 Eb4]:q [C3 Eb4]:q | * Bb2:q [F3 D4]:q * [D3 Bb3]:q | * [Bb1 F3]:q [Bb2 F3]:q r:q"
+priv const LEFT_STRIPES: str =
+    "* [Bb2 F3]:q r:q [Bb2 D3]:q | * Bb1:e F2:e Bb2:e D3:e F3:e D3:e | * G2:e D3:e G3:e D3:e * C3:e G3:e | * F2:e C3:e F3:e A3:e F3:e C3:e | * Bb2:e F3:e Bb3:e F3:e D3:e F3:e | * F2:e C3:e Eb3:e A3:e Eb3:e C3:e | * Bb2:e F3:e Bb3:e F3:e * D3:e Bb3:e | * [Bb1 F3]:q [Bb2 F3]:q r:q"
+priv const LEFT_ROCKETS: str =
+    "* Bb2:q [F3 Bb3]:q [F3 Bb3]:q | * Bb1:q [F3 D4]:q [F3 D4]:q | * F2:q [C3 A3]:q [C3 A3]:q | * F2:q [C3 A3]:q [A2 F3]:q | * Bb2:q [F3 D4]:q [F3 D4]:q | * F2:q [C3 Eb4]:q [C3 Eb4]:q | * G2:q [D3 Bb3]:q * [C3 G3 Bb3]:q | * F2:q [C3 A3]:q [Eb3 A3]:q"
+priv const LEFT_LAST: str =
+    "* [Bb1 Bb2]:q [F3 Bb3]:q [D3 Bb3]:q | * [Eb2 Eb3]:q [G3 Bb3]:q [G3 Bb3]:q | * [C2 C3]:q [G3 C4]:q [G3 C4]:q | * [F2 D3]:q * [F2 C3 Eb3]:q [F2 C3]:q | * [Bb1 Bb2]:q [F3 Bb3]:q [F3 Bb3]:q | * [D2 D3]:q [F3 Bb3 D4]:q [F3 Bb3]:q | * [F2 F3]:h * [F2 Eb3]:q | * [Bb1 F2 Bb2]:h. | r:h."
+
+impl bloodsound.Composer for Anthem {
+    fn bind(mut p: bloodsound.PieceParams) -> Anthem fails { bloodsound.Error } {
+        Anthem {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 84.0, min: 50.0, max: 140.0, help: "Quarter notes per minute" })?
+            room: p.float(bloodsound.FloatParam { name: "room", initial: 0.22, min: 0.0, max: 0.6, help: "Reverb level" })?
+            bright: p.float(bloodsound.FloatParam { name: "bright", initial: 0.6, min: 0.0, max: 1.0, help: "Piano tone, felt to concert" })?
+        }
+    }
+
+    fn compose(c: Anthem) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 3u32)
+        form.pickup_beats = 1.0
+        let _ = form.push("Dawn", 8u32)
+        let _ = form.push("Stripes", 8u32)
+        let _ = form.push("Rockets", 8u32)
+        let _ = form.push("Banner", 9u32)
+        // Broaden into the high F, hold it, then close slowly.
+        form.ramp((29u32, 1.0), (30u32, 1.0), c.bpm * 0.82)
+        form.hold(30u32, 1.0, 1.5)
+        form.ramp((31u32, 1.0), (32u32, 1.0), c.bpm * 0.62)
+
+        let right = bloodsound.Part.new()
+        right.write(form, 0, PICKUP)?
+        right.write(form, 1, FIRST)?
+        right.write(form, 9, SECOND)?
+        right.write(form, 17, ROCKETS)?
+        right.write(form, 25, LAST)?
+        right.humanize(7.0, 0.025, 21)
+
+        let left = bloodsound.Part.new()
+        left.write(form, 1, "p $LEFT_VERSE")?
+        left.write(form, 9, "mp $LEFT_STRIPES")?
+        left.write(form, 17, "p $LEFT_ROCKETS")?
+        left.write(form, 25, "mf $LEFT_LAST")?
+        left.humanize(8.0, 0.025, 22)
+
+        let hall = bloodsound.Fx { reverb_mix: c.room.to_f32(), reverb_s: 2.4 }
+        let tone = c.bright.to_f32()
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        mix.play("right", right.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: hall })
+        mix.play("left", left.notes.view_of(), bloodsound.Piano { bright: tone, pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions { fx: hall, gain_db: 1.0 })
+        bloodsound.Piece { title: "The Star-Spangled Banner", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Anthem>(std.os.args()) }
+}

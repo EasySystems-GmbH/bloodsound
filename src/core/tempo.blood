@@ -1,0 +1,72 @@
+/// The performance clock: written beats in, nanoseconds out. A base tempo, ramps (ritardando,
+/// accelerando) and holds (fermatas). Notes store beats until the last moment, so changing the
+/// tempo never touches the notes.
+namespace bloodsound
+
+/// Tempo moves linearly from its current value to `bpm` between two beats and stays there.
+@derive(Copy)
+pub struct TempoRamp {
+    pub from_beat: f64
+    pub to_beat: f64
+    pub bpm: f64
+}
+
+/// Stretches whatever sounds at `beat` by `extra_beats`; everything later waits.
+@derive(Copy)
+pub struct TempoHold {
+    pub beat: f64
+    pub extra_beats: f64
+}
+
+pub struct Tempo {
+    pub bpm: f64
+    /// In time order, not overlapping.
+    pub ramps: Vec<TempoRamp>
+    pub holds: Vec<TempoHold>
+}
+
+pub fn Tempo.steady(bpm: f64) -> Tempo {
+    Tempo { bpm, ramps: [], holds: [] }
+}
+
+/// Seconds from beat 0 to `beat`.
+pub fn Tempo.seconds(t: Tempo, beat: f64) -> f64 {
+    let total: f64 = 0.0
+    let at: f64 = 0.0
+    let bpm = t.bpm
+    for r in t.ramps {
+        if beat <= r.from_beat { break }
+        total += (r.from_beat - at) * 60.0 / bpm
+        let n = r.to_beat - r.from_beat
+        let stop = std.num.min(beat, r.to_beat)
+        let reached = bpm + (r.bpm - bpm) * (stop - r.from_beat) / n
+        // Exact integral of 60 / bpm(b) for a linear bpm(b).
+        total += if (reached - bpm).abs() < 1.0e-9 { (stop - r.from_beat) * 60.0 / bpm } else {
+            60.0 * (stop - r.from_beat) * std.f64.ln(reached / bpm) / (reached - bpm)
+        }
+        at = stop
+        bpm = reached
+    }
+    total += (beat - at) * 60.0 / bpm
+    for h in t.holds {
+        if beat > h.beat + 1.0e-6 { total += h.extra_beats * 60.0 / t.bpm }
+    }
+    total
+}
+
+pub fn Tempo.ns(t: Tempo, beat: f64) -> u64 {
+    (std.num.max(t.seconds(beat), 0.0) * 1.0e9 + 0.5).to_u64()
+}
+
+test "tempo: steady, ramped and held time" {
+    let t = Tempo.steady(60.0)
+    assert t.ns(3.0) == 3_000_000_000u64
+    t.ramps.push(TempoRamp { from_beat: 4.0, to_beat: 8.0, bpm: 30.0 })
+    assert t.ns(4.0) == 4_000_000_000u64
+    // 60 * 4 * ln(0.5) / -30
+    assert (t.seconds(8.0) - (4.0 + 8.0 * std.f64.ln(2.0))).abs() < 0.000001
+    assert (t.seconds(9.0) - t.seconds(8.0) - 2.0).abs() < 0.000001
+    t.holds.push(TempoHold { beat: 2.0, extra_beats: 1.0 })
+    assert t.ns(2.0) == 2_000_000_000u64
+    assert t.ns(3.0) == 4_000_000_000u64
+}

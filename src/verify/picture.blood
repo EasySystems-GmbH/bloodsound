@@ -1,0 +1,217 @@
+/// The sound picture: what an agent looks at because it cannot listen. Waveform, a log-frequency
+/// spectrogram, a piano roll of every written note, and one activity strip per bus, all on one time
+/// axis with section and bar lines.
+namespace bloodsound
+
+priv const PAPER: [u8; 3] = [16u8, 17u8, 20u8]
+priv const INK: [u8; 3] = [232u8, 228u8, 216u8]
+priv const DIM: [u8; 3] = [112u8, 114u8, 120u8]
+priv const PIC_W: u64 = 1600
+priv const LEFT: u64 = 92
+priv const WAVE_H: u64 = 130
+priv const SPEC_H: u64 = 320
+priv const ROLL_H: u64 = 300
+priv const STRIP_H: u64 = 22
+priv const GAP: u64 = 30
+priv const FFT_N: u64 = 4096
+
+/// Distinguishable bus colors, reused in order.
+priv fn bus_color(i: u64) -> [u8; 3] {
+    let all: [[u8; 3]; 7] = [
+        [255u8, 176u8, 84u8], [96u8, 196u8, 255u8], [150u8, 222u8, 130u8], [240u8, 120u8, 150u8]
+        [190u8, 160u8, 255u8], [250u8, 224u8, 110u8], [110u8, 220u8, 208u8]
+    ]
+    all[i % 7]
+}
+
+/// Dark to bright heat ramp for `u` in `0..1`.
+priv fn heat(u: f32) -> [u8; 3] {
+    let t = std.num.clamp(u, 0.0, 1.0)
+    let r = std.num.clamp(t * 2.1 - 0.35, 0.0, 1.0)
+    let g = std.num.clamp(t * 1.9 - 0.85, 0.0, 1.0)
+    let b = std.num.clamp(0.10 + t * 1.3 - std.num.max(t - 0.45, 0.0) * 1.9, 0.0, 1.0)
+    [(16.0 + 239.0 * r).to_u8(), (17.0 + 230.0 * g).to_u8(), (20.0 + 200.0 * b).to_u8()]
+}
+
+priv fn draw_wave(mut c: Canvas, top: u64, buf: audio.Buffer) {
+    let frames = buf.frames()
+    let plot = PIC_W - LEFT
+    for px in 0..plot {
+        let from = px * frames / plot
+        let to = std.num.max((px + 1) * frames / plot, from + 1)
+        let lo: f32 = 0.0
+        let hi: f32 = 0.0
+        for i in from..std.num.min(to, frames) {
+            let x = 0.5 * (buf.samples[i * 2] + buf.samples[i * 2 + 1])
+            lo = std.num.min(lo, x)
+            hi = std.num.max(hi, x)
+        }
+        let half = WAVE_H.to_f32() * 0.5
+        let y0 = (half - std.num.min(hi, 1.0) * half).to_u64()
+        let y1 = (half - std.num.max(lo, -1.0) * half).to_u64()
+        c.fill(Rect { x: LEFT + px, y: top + y0, w: 1, h: y1 - y0 + 1 }, INK, 0.85)
+    }
+}
+
+/// 30 Hz at the bottom, 16 kHz at the top.
+priv fn spec_hz(row: u64) -> f64 {
+    let u = 1.0 - row.to_f64() / SPEC_H.to_f64()
+    30.0 * std.f64.exp2(u * std.f64.log2(16_000.0 / 30.0))
+}
+
+priv fn spec_row(hz: f64) -> u64 {
+    ((1.0 - std.f64.log2(hz / 30.0) / std.f64.log2(16_000.0 / 30.0)) * SPEC_H.to_f64()).to_u64()
+}
+
+priv fn draw_spectrogram(mut c: Canvas, top: u64, buf: audio.Buffer) {
+    let frames = buf.frames()
+    let plot = PIC_W - LEFT
+    let win = audio.hann_window(FFT_N)
+    let re: Vec<f32> = Vec.filled(FFT_N, 0.0)
+    let im: Vec<f32> = Vec.filled(FFT_N, 0.0)
+    let step: u64 = 2
+    for col in 0..plot / step {
+        let centre = (col * step + 1) * frames / plot
+        for i in 0..FFT_N {
+            let at = centre + i
+            // Centre the window on the column; outside the file is silence.
+            re[i] = if at >= FFT_N / 2 && at - FFT_N / 2 < frames {
+                let f = (at - FFT_N / 2) * 2
+                0.5 * (buf.samples[f] + buf.samples[f + 1]) * win[i]
+            } else { 0.0 }
+            im[i] = 0.0
+        }
+        audio.fft_radix2_inplace(mut re, mut im, FFT_N)
+        for row in 0..SPEC_H {
+            let lo = spec_hz(row + 1) * FFT_N.to_f64() / audio.SR_F64
+            let hi = spec_hz(row) * FFT_N.to_f64() / audio.SR_F64
+            let first = std.num.max(lo.to_u64(), 1)
+            let last = std.num.max(hi.to_u64(), first)
+            let peak: f32 = 0.0
+            for k in first..last + 1 { peak = std.num.max(peak, re[k] * re[k] + im[k] * im[k]) }
+            let amp = std.f64.sqrt(peak.to_f64()) * 4.0 / FFT_N.to_f64()
+            // +3 dB per octave above 100 Hz, so air is as visible as bass.
+            let tilt = std.num.max(std.f64.log2(spec_hz(row) / 100.0), 0.0) * 3.0
+            let level = audio.lin_to_db(amp).to_f64() + tilt
+            c.fill(Rect { x: LEFT + col * step, y: top + row, w: step, h: 1 }, heat(((level + 78.0) / 72.0).to_f32()), 1.0)
+        }
+    }
+}
+
+@derive(Copy)
+priv struct PitchRange { lo: u8, hi: u8 }
+
+priv fn pitch_range(m: Mix) -> Option<PitchRange> {
+    let r: Option<PitchRange> = .None
+    for b in m.buses {
+        for n in b.notes {
+            let p = std.num.clamp(n.midi, 0.0, 127.0).to_u8()
+            r = match r {
+                .None => Option.Some(PitchRange { lo: p, hi: p })
+                .Some(old) => Option.Some(PitchRange { lo: std.num.min(old.lo, p), hi: std.num.max(old.hi, p) })
+            }
+        }
+    }
+    r
+}
+
+priv fn draw_roll(mut c: Canvas, top: u64, m: Mix, range: PitchRange) {
+    let plot = (PIC_W - LEFT).to_f64()
+    let lo = range.lo.to_f64() - 2.0
+    let per = ROLL_H.to_f64() / (range.hi.to_f64() + 2.0 - lo)
+    for p in range.lo..range.hi + 1u8 {
+        if p % 12u8 != 0u8 { continue }
+        let y = top + ROLL_H - ((p.to_f64() - lo) * per).to_u64()
+        c.fill(Rect { x: LEFT, y, w: PIC_W - LEFT, h: 1 }, DIM, 0.35)
+        let _ = c.label(LEFT - 40, y - 7, 2, pitch_name(p), DIM)
+    }
+    for b in 0..m.buses.len() {
+        for n in m.buses[b].notes {
+            let x0 = n.at_ns.to_f64() / m.dur_ns.to_f64() * plot
+            let w = n.dur_ns.to_f64() / m.dur_ns.to_f64() * plot
+            let y = ROLL_H.to_f64() - (n.midi.to_f64() - lo + 0.5) * per
+            if x0 >= plot || y < 0.0 { continue }
+            let h = std.num.max(per * 0.8, 3.0).to_u64()
+            let box = Rect { x: LEFT + x0.to_u64(), y: top + y.to_u64(), w: std.num.max(w - 1.0, 2.0).to_u64(), h }
+            c.fill(box, bus_color(b), 0.35 + 0.65 * std.num.min(n.vel, 1.0))
+        }
+    }
+}
+
+priv fn draw_strip(mut c: Canvas, top: u64, bus: Bus, frames: u64, ink: [u8; 3]) {
+    let plot = PIC_W - LEFT
+    let step: u64 = 4
+    for col in 0..plot / step {
+        let from = col * step * frames / plot
+        let to = std.num.min((col + 1) * step * frames / plot, bus.audio.frames())
+        let sum: f64 = 0.0
+        for i in from..std.num.max(to, from) {
+            let l = bus.audio.samples[i * 2].to_f64()
+            let r = bus.audio.samples[i * 2 + 1].to_f64()
+            sum += 0.5 * (l * l + r * r)
+        }
+        let level = power_db(sum, std.num.max(to, from + 1) - from)
+        c.fill(Rect { x: LEFT + col * step, y: top, w: step, h: STRIP_H - 4 }, ink, std.num.clamp((level + 60.0) / 50.0, 0.0, 1.0))
+    }
+}
+
+/// Draws `master` and the buses behind it as an RGBA image.
+pub fn sound_picture(piece: Piece, master: audio.Buffer) -> image.Image {
+    let m = piece.mix
+    let range = pitch_range(m)
+    let wave_top = GAP + 20
+    let spec_top = wave_top + WAVE_H + GAP
+    let roll_top = spec_top + SPEC_H + GAP
+    let strips_top = if range is .Some(_) { roll_top + ROLL_H + GAP } else { roll_top }
+    let height = strips_top + m.buses.len() * STRIP_H + 16
+    let c = Canvas.new(PIC_W, height, PAPER)
+    let title = "${piece.title}   ${clock(master.frames() * 1000 / 48_000)}"
+    let _ = c.label(12, 10, 2, title, INK)
+
+    draw_wave(mut c, wave_top, master)
+    draw_spectrogram(mut c, spec_top, master)
+    for (hz, name) in [(100.0f64, "100"), (1000.0f64, "1K"), (10_000.0f64, "10K")] {
+        let _ = c.label(LEFT - 44, spec_top + spec_row(hz) - 7, 2, name, DIM)
+    }
+    if range is .Some(r) { draw_roll(mut c, roll_top, m, r) }
+    for i in 0..m.buses.len() {
+        let y = strips_top + i * STRIP_H
+        let _ = c.label(6, y + 2, 2, short_name(m.buses[i].name), bus_color(i))
+        draw_strip(mut c, y, m.buses[i], master.frames(), bus_color(i))
+    }
+
+    let plot = (PIC_W - LEFT).to_f64()
+    let x_of = plot / std.num.max(piece.form.duration_ns(), 1).to_f64()
+    for bar in 1..piece.form.bars() + 1u32 {
+        let x = LEFT + (piece.form.at_ns(bar, 1.0).to_f64() * x_of).to_u64()
+        c.fill(Rect { x, y: wave_top, w: 1, h: height - wave_top }, INK, 0.10)
+    }
+    for s in piece.form.sections {
+        let x = LEFT + (piece.form.start_ns(s.span).to_f64() * x_of).to_u64()
+        c.fill(Rect { x, y: wave_top - 16, w: 2, h: height - wave_top + 16 }, INK, 0.55)
+        let _ = c.label(x + 6, wave_top - 16, 2, s.name, INK)
+    }
+    image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels: move c.rgba }
+}
+
+priv fn short_name(name: str) -> str {
+    if name.len() <= 7 { name.clone() } else { name[0..name.floor_char_boundary(7)].clone() }
+}
+
+test "picture: matches its declared size and shows the tone" {
+    let form = Form.meter(60.0, 2u32)
+    let _ = form.push("All", 1u32)
+    let mix = Mix.new(form.duration_ns())
+    let buf = audio.Buffer.silent(audio.SR, 96_000)
+    for i in 0..buf.samples.len() {
+        buf.samples[i] = (0.2 * std.f64.sin(std.f64.TAU * 1000.0 * (i / 2).to_f64() / 48_000.0)).to_f32()
+    }
+    mix.insert("tone", move buf, BusOptions {})
+    let p = Piece { title: "tone", kind: PieceKind.Effect, form, mix }
+    let img = sound_picture(p, p.bounce())
+    assert img.pixels.len() == img.w.to_u64() * img.h.to_u64() * 4
+    let spec_top = GAP + 20 + WAVE_H + GAP
+    let on = ((spec_top + spec_row(1000.0)) * PIC_W + 800) * 4
+    let off = ((spec_top + spec_row(6000.0)) * PIC_W + 800) * 4
+    assert img.pixels[on] > 200u8 && img.pixels[off] < 60u8
+}

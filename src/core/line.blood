@@ -1,0 +1,220 @@
+/// Notes on a clock. A `Line` turns step strings and chord progressions into timed MIDI notes that
+/// any synth patch can play. Unlike `audio.Score` lanes, a pattern may span several bars.
+///
+/// Step alphabet (shared with `audio.Score`): `1`..`9` scale degree, `~` hold, `.` rest. Velocity
+/// strings use `0`..`9`; `.` keeps the default.
+namespace bloodsound
+
+@derive(Copy)
+pub struct Note {
+    pub at_ns: u64
+    pub dur_ns: u64
+    /// Fractional MIDI note (`69.0` = A4 = 440 Hz).
+    pub midi: f32
+    pub vel: f32
+}
+
+@derive(Copy, Eq, Show)
+pub enum Voicing {
+    /// Close triad: root, third, fifth.
+    Triad
+    /// Close seventh chord.
+    Seventh
+    /// Root, fifth, tenth and upper seventh. Keeps low mids clear.
+    Open
+    /// Root and fifth only.
+    Power
+}
+
+pub struct Line {
+    pub key: audio.Key
+    pub groove: audio.Groove
+    pub notes: Vec<Note>
+    priv lanes: u32
+}
+
+pub fn Line.new(groove: audio.Groove, key: audio.Key) -> Line {
+    Line { key, groove, notes: [], lanes: 0u32 }
+}
+
+/// Longest pattern a lane accepts, in steps.
+priv const LINE_MAX_STEPS: u64 = 4096
+
+@derive(Copy)
+pub struct LaneOptions {
+    pub octave: i32 = 4
+    /// Sounding length as a share of the written length: `0.5` staccato, `1.0` legato.
+    pub gate: f32 = 0.9
+    pub vel: f32 = 0.8
+}
+
+/// Plays `steps` as scale degrees over `span`. The pattern runs across bar lines and restarts when it
+/// is used up, so 32 characters make a two-bar phrase. An unknown character is an error, never a rest.
+pub fn Line.degrees(mut l: Line, span: BarSpan, steps: str, vels: str, options: LaneOptions) fails { Error } {
+    let n = steps.len()
+    if n == 0 || n > LINE_MAX_STEPS { fail err(ErrorKind.Music, "a step pattern needs 1..$LINE_MAX_STEPS characters") }
+    let spb = l.groove.grid.steps_per_bar().to_u64()
+    let step_ns = l.groove.grid.step_ns()
+    l.lanes += 1u32
+    let total = span.len().to_u64() * spb
+    let base = (span.first.to_u64() - 1) * spb
+    for i in 0..total {
+        let v_ch = if vels.len() > 0 { vels.byte(i % vels.len()) } else { '.' }
+        let ch = steps.byte(i % n)
+        let .Some(cell) = audio.parse_cell(ch, v_ch, options.vel) else {
+            fail err(ErrorKind.Music, "pattern '$steps' (velocities '$vels'): bad character at step ${i % n + 1}; use 1-9, ~ and . with velocities 0-9")
+        }
+        if cell.degree == 0u8 { continue }
+        let hold: u64 = 1
+        while i + hold < total && hold < n && steps.byte((i + hold) % n) == '~' { hold += 1 }
+        l.notes.push(Note {
+            at_ns: l.groove.step_time_ns((base + i).to_u32(), l.lanes)
+            dur_ns: gated(hold * step_ns, options.gate)
+            midi: l.key.degree_midi(cell.degree.to_i32(), options.octave).to_f32()
+            vel: cell.vel
+        })
+    }
+}
+
+priv fn gated(ns: u64, gate: f32) -> u64 {
+    (ns.to_f64() * std.num.clamp(gate, 0.05, 1.0).to_f64()).to_u64()
+}
+
+/// Chord tones of `degree` as scale degrees, lowest first.
+priv fn voicing_degrees(v: Voicing) -> Vec<i32> {
+    match v {
+        .Triad => [0i32, 2i32, 4i32]
+        .Seventh => [0i32, 2i32, 4i32, 6i32]
+        .Open => [0i32, 4i32, 9i32, 13i32]
+        .Power => [0i32, 4i32]
+    }
+}
+
+@derive(Copy)
+pub struct ChordOptions {
+    pub octave: i32 = 3
+    pub voicing: Voicing = Voicing.Open
+    /// Bars each chord lasts.
+    pub bars: u32 = 1
+    pub gate: f32 = 0.98
+    pub vel: f32 = 0.7
+    /// Delay between chord tones, for a strummed entry.
+    pub stagger_ms: f32 = 0.0
+}
+
+/// Parses `"1 6 3 7"` into scale degrees.
+pub fn progression(text: str) -> Vec<i32> fails { Error } {
+    let out: Vec<i32> = []
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        let n = std.num.parse_i64(word) ?? 0
+        if n < 1 || n > 15 { fail err(ErrorKind.Music, "progression '$text': '$word' is not a scale degree 1..15") }
+        out.push(n.to_i32())
+    }
+    if out.is_empty() { fail err(ErrorKind.Music, "a progression needs at least one degree, e.g. \"1 6 3 7\"") }
+    out
+}
+
+/// Sustains `chords` over `span`, one chord per `options.bars`, repeating as needed.
+pub fn Line.chords(mut l: Line, span: BarSpan, chords: [i32], options: ChordOptions) {
+    if chords.len == 0 { return }
+    let each = std.num.max(options.bars, 1u32)
+    let tones = voicing_degrees(options.voicing)
+    let i: u32 = 0
+    while i * each < span.len() {
+        let first = span.first + i * each
+        let after = std.num.min(first + each, span.last + 1u32)
+        let at = l.groove.grid.bar_beat_ns(first, 1.0)
+        let end = l.groove.grid.bar_beat_ns(after, 1.0)
+        let degree = chords[i.to_u64() % chords.len]
+        for t in 0..tones.len() {
+            let late = audio.ms_to_ns((options.stagger_ms * t.to_f32()).to_f64())
+            l.notes.push(Note {
+                at_ns: at + late
+                dur_ns: gated(end - at, options.gate)
+                midi: l.key.degree_midi(degree + tones[t], options.octave).to_f32()
+                vel: options.vel
+            })
+        }
+        i += 1u32
+    }
+}
+
+/// Plays `steps` against a progression: `1` is the root of the current chord, `3` its third, `5` its
+/// fifth, `8` the octave. One pattern follows the harmony, for arpeggios and bass lines.
+pub fn Line.arpeggio(
+    mut l: Line,
+    span: BarSpan,
+    chords: [i32],
+    chord_bars: u32,
+    steps: str,
+    options: LaneOptions,
+) fails { Error } {
+    if chords.len == 0 { return }
+    let from = l.notes.len()
+    l.degrees(span, steps, "", options)?
+    let bar_ns = l.groove.grid.bar_ns()
+    let start = l.groove.grid.bar_beat_ns(span.first, 1.0)
+    let each = bar_ns * std.num.max(chord_bars, 1u32).to_u64()
+    let degree_of: Vec<i32> = []
+    for i in 0..steps.len() {
+        let b = steps.byte(i)
+        degree_of.push(if b >= '1' && b <= '9' { (b - '0').to_i32() } else { 0i32 })
+    }
+    let step_ns = l.groove.grid.step_ns()
+    for i in from..l.notes.len() {
+        // Half a step of slack keeps swung and humanized onsets in their own chord.
+        let rel = l.notes[i].at_ns + step_ns / 4 - std.num.min(start, l.notes[i].at_ns)
+        let chord = chords[(rel / each) % chords.len]
+        let degree = degree_of[(rel / step_ns) % steps.len()]
+        l.notes[i].midi = l.key.degree_midi(chord + degree - 1i32, options.octave).to_f32()
+    }
+}
+
+test "line: a 32-step pattern is a two-bar phrase" {
+    let l = Line.new(audio.Groove.straight(120.0), audio.Key.d_minor())
+    l.degrees(BarSpan { first: 1, last: 4 }, "1~~~~~~~........5~~~............", "", LaneOptions {})?
+    assert l.notes.len() == 4
+    assert l.notes[1].at_ns == 2_000_000_000u64
+    assert l.notes[2].at_ns == 4_000_000_000u64
+}
+
+test "line: unknown characters fail instead of resting" {
+    let l = Line.new(audio.Groove.straight(120.0), audio.Key.d_minor())
+    assert (try l.degrees(BarSpan { first: 1, last: 1 }, "1..k", "", LaneOptions {})) is .Err(_)
+}
+
+test "line: arpeggio follows the progression" {
+    let l = Line.new(audio.Groove.straight(120.0), audio.Key.minor(9u8))
+    l.arpeggio(BarSpan { first: 1, last: 2 }, [1i32, 6i32], 1, "1...5...", LaneOptions {})?
+    assert l.notes.len() == 8
+    assert l.notes[0].midi == audio.Key.minor(9u8).degree_midi(1, 4).to_f32()
+    assert l.notes[4].midi == audio.Key.minor(9u8).degree_midi(6, 4).to_f32()
+    assert l.notes[5].midi == audio.Key.minor(9u8).degree_midi(10, 4).to_f32()
+}
+
+test "line: progression text is strict" {
+    assert progression("1 6 3 7")? == [1i32, 6i32, 3i32, 7i32]
+    assert (try progression("1 x")) is .Err(_)
+}
+
+/// Straight-grid onsets of a rhythm pattern (`x`, `X` and `o` hit) over `span`. Feed the kick pattern
+/// to `Mix.duck_on` so ducking and drums share one source.
+pub fn step_hits(grid: audio.BeatGrid, span: BarSpan, steps: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if steps.is_empty() { return out }
+    let spb = grid.steps_per_bar().to_u64()
+    let base = (span.first.to_u64() - 1) * spb
+    for bar in 0..span.len().to_u64() {
+        for s in 0..spb {
+            let b = steps.byte(s % steps.len())
+            if b == 'x' || b == 'X' || b == 'o' { out.push((base + bar * spb + s) * grid.step_ns()) }
+        }
+    }
+    out
+}
+
+test "line: kick hits repeat per bar" {
+    let hits = step_hits(audio.BeatGrid.new(120.0), BarSpan { first: 2, last: 3 }, "x.......x.......")
+    assert hits == [2_000_000_000u64, 3_000_000_000u64, 4_000_000_000u64, 5_000_000_000u64]
+}

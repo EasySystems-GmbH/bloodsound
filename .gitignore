@@ -1,0 +1,10 @@
+.blood/
+.toolchain/
+pkg/
+target/
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.png
+.DS_Store

@@ -1,0 +1,82 @@
+/// The instrument contract: notes in, stereo out. Implement it and `Mix.play` can use your
+/// instrument with any `Part` or `Line`.
+namespace bloodsound
+
+pub trait Instrument {
+    /// Renders `notes` to unmastered 48 kHz stereo of exactly `dur_ns`. Must be deterministic in `seed`.
+    fn play(i: Self, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer
+}
+
+/// A subtractive synthesizer playing one patch.
+pub struct Synth { pub patch: audio.AnalogPatch }
+
+impl Instrument for Synth {
+    fn play(i: Synth, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        render_synth(notes, i.patch, dur_ns, seed)
+    }
+}
+
+/// Physically modelled plucked string. Notes ring; length is ignored.
+@derive(Copy)
+pub struct PluckedString {
+    /// `0` rings long, `1` is muted.
+    pub damping: f32 = 0.30
+    pub bright: f32 = 0.52
+    /// Where the string is plucked: `0.05` at the bridge, `0.5` in the middle.
+    pub pick_pos: f32 = 0.28
+}
+
+impl Instrument for PluckedString {
+    fn play(i: PluckedString, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let sc = voice_score(dur_ns, seed)
+        for n in notes {
+            sc.string_pluck(audio.PluckSpec {
+                at_ns: n.at_ns, midi: n.midi, vel: n.vel, room: 0.0
+                damping: i.damping, bright: i.bright, pick_pos: i.pick_pos
+            })
+        }
+        sc.bounce_raw(audio.KitBank.empty())
+    }
+}
+
+/// Formant choir.
+@derive(Copy)
+pub struct Choir {
+    pub vowel: audio.Vowel = audio.Vowel.A
+    pub attack_ms: f32 = 90.0
+    pub release_ms: f32 = 320.0
+}
+
+impl Instrument for Choir {
+    fn play(i: Choir, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let sc = voice_score(dur_ns, seed)
+        for n in notes {
+            sc.vocal_note(audio.VocalSpec {
+                at_ns: n.at_ns, dur_ns: n.dur_ns, midi: n.midi, vel: n.vel, room: 0.0
+                vowel: i.vowel, vowel_end: i.vowel, attack_ms: i.attack_ms, release_ms: i.release_ms
+            })
+        }
+        sc.bounce_raw(audio.KitBank.empty())
+    }
+}
+
+/// Struck resonator: wood, glass, metal, membrane or bell.
+@derive(Copy)
+pub struct Mallet {
+    pub material: audio.ModalMaterial = audio.ModalMaterial.Bell
+    pub bright: f32 = 0.55
+}
+
+impl Instrument for Mallet {
+    fn play(i: Mallet, notes: [Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let sc = voice_score(dur_ns, seed)
+        for n in notes {
+            sc.modal_hit(audio.ModalSpec { at_ns: n.at_ns, midi: n.midi, vel: n.vel, material: i.material, bright: i.bright, room: 0.0 })
+        }
+        sc.bounce_raw(audio.KitBank.empty())
+    }
+}
+
+priv fn voice_score(dur_ns: u64, seed: u64) -> audio.Score {
+    audio.Score.new(audio.Groove.straight(120.0).with_seed(seed), audio.Key.major(0u8), dur_ns)
+}

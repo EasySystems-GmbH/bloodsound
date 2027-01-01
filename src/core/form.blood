@@ -1,0 +1,119 @@
+/// Song form: named sections in bars on one `audio.BeatGrid`. Every lane, automation ramp, picture
+/// label and QA finding reads its time from here, so moving a section moves everything in it.
+namespace bloodsound
+
+/// Inclusive 1-based bar range.
+@derive(Copy, Eq, Show)
+pub struct BarSpan {
+    pub first: u32
+    pub last: u32
+}
+
+pub fn BarSpan.len(s: BarSpan) -> u32 {
+    if s.last < s.first { 0u32 } else { s.last - s.first + 1u32 }
+}
+
+pub struct Section {
+    pub name: str
+    pub span: BarSpan
+}
+
+pub struct Form {
+    pub grid: audio.BeatGrid
+    pub tempo: Tempo
+    /// Beats before bar 1: an anacrusis such as the two notes that open "Happy Birthday".
+    pub pickup_beats: f64 = 0.0
+    pub sections: Vec<Section>
+}
+
+pub fn Form.new(grid: audio.BeatGrid) -> Form {
+    Form { grid, tempo: Tempo.steady(grid.bpm), sections: [] }
+}
+
+/// A form in `beats_per_bar` quarter notes per bar, e.g. `3` for 3/4.
+pub fn Form.meter(bpm: f64, beats_per_bar: u32) -> Form {
+    Form.new(audio.BeatGrid { beats_per_bar, ..audio.BeatGrid.new(bpm) })
+}
+
+/// Beats from the start of the piece to 1-based `bar` and `beat`. Bar 0 is the pickup.
+pub fn Form.beat_at(f: Form, bar: u32, beat: f64) -> f64 {
+    if bar == 0u32 { return beat - 1.0 }
+    f.pickup_beats + (bar - 1u32).to_f64() * f.grid.beats_per_bar.to_f64() + beat - 1.0
+}
+
+pub fn Form.at_ns(f: Form, bar: u32, beat: f64) -> u64 { f.tempo.ns(f.beat_at(bar, beat)) }
+
+/// Eases the tempo to `bpm` between two positions: a ritardando or accelerando. Add them in time order.
+pub fn Form.ramp(mut f: Form, from: (u32, f64), to: (u32, f64), bpm: f64) {
+    let from_beat = f.beat_at(from.0, from.1)
+    let to_beat = f.beat_at(to.0, to.1)
+    if to_beat > from_beat && bpm > 1.0 { f.tempo.ramps.push(TempoRamp { from_beat, to_beat, bpm }) }
+}
+
+/// A fermata: the note at `bar`, `beat` lasts `extra_beats` longer.
+pub fn Form.hold(mut f: Form, bar: u32, beat: f64, extra_beats: f64) {
+    f.tempo.holds.push(TempoHold { beat: f.beat_at(bar, beat), extra_beats })
+}
+
+/// Appends a section of `bars` bars after the previous one and returns its span.
+pub fn Form.push(mut f: Form, name: str, bars: u32) -> BarSpan {
+    let first = f.bars() + 1u32
+    let span = BarSpan { first, last: first + std.num.max(bars, 1u32) - 1u32 }
+    f.sections.push(Section { name: name.clone(), span })
+    span
+}
+
+pub fn Form.bars(f: Form) -> u32 {
+    let n = f.sections.len()
+    if n == 0 { 0u32 } else { f.sections[n - 1].span.last }
+}
+
+pub fn Form.duration_ns(f: Form) -> u64 {
+    f.at_ns(f.bars() + 1u32, 1.0)
+}
+
+pub fn Form.start_ns(f: Form, span: BarSpan) -> u64 {
+    f.at_ns(span.first, 1.0)
+}
+
+/// The instant after the last bar of `span`.
+pub fn Form.end_ns(f: Form, span: BarSpan) -> u64 {
+    f.at_ns(span.last + 1u32, 1.0)
+}
+
+/// The whole piece as one span.
+pub fn Form.all(f: Form) -> BarSpan {
+    BarSpan { first: 1u32, last: std.num.max(f.bars(), 1u32) }
+}
+
+/// Looks a section up by name, ignoring ASCII case.
+pub fn Form.find(f: Form, name: str) -> BarSpan fails { Error } {
+    let known: Vec<str> = []
+    for s in f.sections {
+        if std.text.eq_ignore_ascii_case(s.name, name) { return s.span }
+        known.push(s.name.clone())
+    }
+    fail err(ErrorKind.Music, "no section '$name'; this piece has: ${std.text.join(known, ", ")}")
+}
+
+test "form: sections stack without gaps and resolve by name" {
+    let f = Form.new(audio.BeatGrid.new(120.0))
+    let intro = f.push("Intro", 4u32)
+    let drop = f.push("Drop", 8u32)
+    assert intro == BarSpan { first: 1, last: 4 }
+    assert drop == BarSpan { first: 5, last: 12 }
+    assert f.start_ns(drop) == f.end_ns(intro)
+    assert f.duration_ns() == 24_000_000_000u64
+    assert f.find("drop")? == drop
+    assert (try f.find("bridge")) is .Err(_)
+}
+
+test "form: a pickup shifts bar 1 and 3/4 bars hold three beats" {
+    let f = Form.meter(60.0, 3u32)
+    f.pickup_beats = 1.0
+    let a = f.push("A", 2u32)
+    assert f.at_ns(0u32, 1.0) == 0
+    assert f.start_ns(a) == 1_000_000_000u64
+    assert f.at_ns(2u32, 1.0) == 4_000_000_000u64
+    assert f.duration_ns() == 7_000_000_000u64
+}

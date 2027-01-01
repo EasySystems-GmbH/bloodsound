@@ -1,0 +1,188 @@
+/// The mixer. Each `Bus` is one named, already rendered stem; `Mix` owns balance, panning, effects,
+/// ducking and the single mastering pass. Buses stay separate until `bounce`, so QA can name the
+/// stem behind a problem and the CLI can solo it.
+namespace bloodsound
+
+@derive(Copy)
+pub struct BusOptions {
+    pub gain_db: f32 = 0.0
+    /// Balance, `-1` left to `1` right.
+    pub pan: f32 = 0.0
+    /// Stereo width: `0` mono, `1` unchanged, up to `2`.
+    pub width: f32 = 1.0
+    pub fx: Fx = Fx {}
+    /// Level drop on every `Mix.duck_on` hit, in dB (`0` off, `-8` audible pump).
+    pub duck_db: f32 = 0.0
+    pub duck_release_ms: f32 = 220.0
+}
+
+pub struct Bus {
+    pub name: str
+    /// Post-fader stereo at 48 kHz, covering `Mix.render_ns`.
+    pub audio: audio.Buffer
+    /// What was played, when the bus came from notes. Feeds `--notes` and the piano roll.
+    pub notes: Vec<Note> = []
+}
+
+pub struct Mix {
+    /// Delivered length.
+    pub dur_ns: u64
+    /// Extra ring-out rendered past `dur_ns` and folded onto the head of a loop.
+    pub tail_ns: u64
+    pub buses: Vec<Bus>
+    priv ducks: Vec<u64>
+}
+
+pub fn Mix.new(dur_ns: u64) -> Mix {
+    Mix { dur_ns, tail_ns: 0, buses: [], ducks: [] }
+}
+
+/// A mix whose reverb and release tails wrap onto its own start.
+pub fn Mix.looped(dur_ns: u64, tail_ns: u64) -> Mix {
+    Mix { dur_ns, tail_ns: std.num.min(tail_ns, dur_ns), buses: [], ducks: [] }
+}
+
+/// Length to render every source at, including the loop tail.
+pub fn Mix.render_ns(m: Mix) -> u64 { m.dur_ns + m.tail_ns }
+
+/// A blank `audio.Score` of the right length for this mix.
+pub fn Mix.score(m: Mix, groove: audio.Groove, key: audio.Key) -> audio.Score {
+    audio.Score.new(groove, key, m.render_ns())
+}
+
+/// A blank `audio.sfx.Track` of the right length for this mix.
+pub fn Mix.track(m: Mix) -> audio.sfx.Track {
+    audio.sfx.Track.new(m.render_ns(), audio.SR)
+}
+
+/// Sets the instants that trigger `BusOptions.duck_db`, normally the kick. Call it before the
+/// ducked buses are inserted.
+pub fn Mix.duck_on(mut m: Mix, move hits_ns: Vec<u64>) {
+    hits_ns.sort()
+    m.ducks = move hits_ns
+}
+
+pub fn Mix.insert_score(mut m: Mix, name: str, sc: audio.Score, options: BusOptions) {
+    m.insert(name, sc.bounce_raw(audio.KitBank.empty()), options)
+}
+
+/// Plays `notes` (from a `Part` or `Line`) on `instrument` as one bus.
+pub fn Mix.play<I: Instrument>(mut m: Mix, name: str, notes: [Note], instrument: I, options: BusOptions) {
+    m.insert(name, instrument.play(notes, m.render_ns(), m.buses.len() + 1), options)
+    let last = m.buses.len() - 1
+    m.buses[last].notes = notes.to_vec()
+}
+
+pub fn Mix.insert_track(mut m: Mix, name: str, move tr: audio.sfx.Track, options: BusOptions) {
+    m.insert(name, audio.sfx.Track.to_buffer(move tr), options)
+}
+
+/// Inserts any 48 kHz stereo buffer, padded or cut to the render length.
+pub fn Mix.insert(mut m: Mix, name: str, move buf: audio.Buffer, options: BusOptions) {
+    let frames = audio.ns_to_frame(m.render_ns(), audio.SR)
+    let b = move buf
+    b.samples.truncate(frames * 2)
+    b.samples.reserve(frames * 2 - b.samples.len())
+    while b.samples.len() < frames * 2 { b.samples.push(0.0) }
+    options.fx.apply(mut b)
+    let gain = audio.db_to_lin(options.gain_db)
+    let pan = std.num.clamp(options.pan, -1.0, 1.0)
+    let gl = gain * std.num.min(1.0, 1.0 - pan)
+    let gr = gain * std.num.min(1.0, 1.0 + pan)
+    let width = std.num.clamp(options.width, 0.0, 2.0)
+    for i in 0..frames {
+        let l = b.samples[i * 2]
+        let r = b.samples[i * 2 + 1]
+        let mid = 0.5 * (l + r)
+        let side = 0.5 * (l - r) * width
+        b.samples[i * 2] = (mid + side) * gl
+        b.samples[i * 2 + 1] = (mid - side) * gr
+    }
+    if options.duck_db < 0.0 { duck(mut b, m.ducks.view_of(), options) }
+    m.buses.push(Bus { name: name.clone(), audio: move b })
+}
+
+/// 4 ms ramp down to `duck_db`, then an exponential return over `duck_release_ms`.
+priv fn duck(mut b: audio.Buffer, hits_ns: [u64], options: BusOptions) {
+    let attack = audio.ns_to_frame(4_000_000, audio.SR)
+    let release = std.num.max(options.duck_release_ms, 20.0) * 0.001 * audio.SR_F32
+    let next: u64 = 0
+    let since: Option<u64> = .None
+    for i in 0..b.frames() {
+        while next < hits_ns.len && audio.ns_to_frame(hits_ns[next], audio.SR) <= i + attack {
+            since = .Some(i)
+            next += 1
+        }
+        let .Some(start) = since else { continue }
+        let t = i - start
+        let depth = if t < attack { t.to_f32() / attack.to_f32() } else {
+            std.f32.exp(-3.0 * (t - attack).to_f32() / release)
+        }
+        let g = audio.db_to_lin(options.duck_db * depth)
+        b.samples[i * 2] *= g
+        b.samples[i * 2 + 1] *= g
+    }
+}
+
+/// Keeps only the named buses (`only`), or drops them.
+pub fn Mix.select(mut m: Mix, names: [str], only: bool) fails { Error } {
+    for name in names {
+        let found = for b in m.buses { if b.name == name { break true } } else { false }
+        if !found {
+            let known: Vec<str> = []
+            for b in m.buses { known.push(b.name.clone()) }
+            fail err(ErrorKind.Music, "no bus '$name'; this piece has: ${std.text.join(known, ", ")}")
+        }
+    }
+    m.buses.retain { (b: Bus) -> bool =>
+        let named = for name in names { if b.name == name { break true } } else { false }
+        named == only
+    }
+}
+
+/// Sums the buses, folding the loop tail onto the head. Unmastered.
+pub fn Mix.sum(m: Mix) -> audio.Buffer {
+    let frames = audio.ns_to_frame(m.dur_ns, audio.SR)
+    let out = audio.Buffer.silent(audio.SR, frames)
+    if frames == 0 { return out }
+    for b in m.buses {
+        for i in 0..b.audio.frames() {
+            let d = (i % frames) * 2
+            out.samples[d] += b.audio.samples[i * 2]
+            out.samples[d + 1] += b.audio.samples[i * 2 + 1]
+        }
+    }
+    out
+}
+
+priv fn test_tone(frames: u64) -> audio.Buffer {
+    audio.Buffer { sample_rate: audio.SR, samples: Vec.filled(frames * 2, 0.25) }
+}
+
+test "mix: the loop tail folds onto the head" {
+    let m = Mix.looped(100_000_000, 50_000_000)
+    m.insert("tone", test_tone(7200), BusOptions {})
+    let out = m.sum()
+    assert out.frames() == 4800
+    assert (out.samples[0] - 0.5).abs() < 0.0001
+    assert (out.samples[2 * 3000] - 0.25).abs() < 0.0001
+}
+
+test "mix: ducking lowers the bus on the hit and recovers" {
+    let m = Mix.new(1_000_000_000)
+    m.duck_on([250_000_000u64])
+    m.insert("pad", test_tone(48000), BusOptions { duck_db: -12.0 })
+    let s = m.buses[0].audio.samples.view_of()
+    assert (s[2 * 6000] - 0.25).abs() < 0.0001
+    assert s[2 * 12_010] < 0.08
+    assert s[2 * 47_000] > 0.24
+}
+
+test "mix: select names unknown buses" {
+    let m = Mix.new(10_000_000)
+    m.insert("a", test_tone(480), BusOptions {})
+    m.insert("b", test_tone(480), BusOptions {})
+    assert (try m.select(["c"], true)) is .Err(_)
+    m.select(["a"], true)?
+    assert m.buses.len() == 1
+}

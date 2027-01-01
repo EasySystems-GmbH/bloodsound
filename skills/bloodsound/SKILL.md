@@ -1,0 +1,79 @@
+---
+name: bloodsound
+description: Compose, arrange, render and check music and sound effects in Blood. Use for writing a known tune or an original piece as code, changing its tempo, notes, instruments or mix, building an instrument, making seamless loops and one-shot sounds, and measuring a WAV.
+---
+
+# bloodsound
+
+Run commands from the repository root. Run `./scripts/bloodsound setup` once.
+
+## From a request to a piece
+
+1. **Find the music.** For a known tune, write down key, meter, pickup and the melody bar by bar before coding. Use only public-domain or original music.
+2. **Start the file.** `./scripts/bloodsound new <name>` copies a working two-hand piano piece.
+3. **Lay out the form.** Meter, pickup, named sections and a bar at the end for the last chord to ring out.
+4. **Write the melody alone.** Run `notes` and compare it with your source. Fix pitch and rhythm before harmony.
+5. **Add the accompaniment**, then dynamics, then timing (`ramp`, `hold`, `humanize`).
+6. **Check.** `verify` until `CLEAN`, then look at `picture`.
+7. **Deliver.** `render <name> out.mp3`. Say what you checked and that a person should listen.
+
+## Written notation
+
+`part.write(form, first_bar, text)` takes bars separated by `|`.
+
+| Write | Meaning |
+|---|---|
+| `C4:q` `F#3:e` `Bb4:h.` | Pitch, then length: `w h q e s t`, with `.` for dotted. C4 is middle C |
+| `C4:h+q` | Tied lengths |
+| `[C4 E4 G4]:h` | Chord |
+| `r:q` | Rest |
+| `C4:q>` `C4:q'` `C4:q_` | Accent, staccato, tenuto |
+| `pp p mp mf f ff` | Dynamic from here on |
+| `*` | Pedal change; pass `part.pedal_ns` to `Piano` |
+
+Every bar must add up. A mistake fails with the bar number. More in [references/writing.md](references/writing.md).
+
+## Timing
+
+```blood
+form.pickup_beats = 1.0                        // bar 0 has one beat
+form.ramp((31u32, 1.0), (32u32, 1.0), 52.0)    // slow to 52 bpm across bar 31
+form.hold(30u32, 1.0, 1.5)                     // fermata: 1.5 extra beats
+part.humanize(7.0, 0.03, 21)                   // ms, velocity spread, seed
+```
+
+Set ramps and holds **before** writing parts: notes take their time when written.
+
+## Instruments
+
+| Sound | Use |
+|---|---|
+| Piano | `Piano { bright, hammer, sustain, pedal_ns }` |
+| Guitar, harp, bass strings | `PluckedString { damping, bright, pick_pos }` |
+| Bells, wood, glass | `Mallet { material, bright }` |
+| Voices | `Choir { vowel, attack_ms, release_ms }` |
+| Synth | `Synth { patch: patch_bass() }`, also `patch_pad`, `patch_pluck`, `patch_lead`, `patch_supersaw` |
+| Acoustic drums | `part.drum(form, span, Drum.Snare, "....x.......x...")`, then `DrumKit { tune, ring, wires, bright }` |
+| Electronic drums | `mix.score(groove, key)`, then `score.drums(...)` and `mix.insert_score` |
+| Sound effects | `mix.track()`, then `tap`, `chime`, `sweep`, and `mix.insert_track` |
+| Your own | Implement `Instrument`; see [references/instruments.md](references/instruments.md) |
+
+## When something is wrong
+
+| Symptom | Fix |
+|---|---|
+| `chopped_end` | Add a ring-out bar with `r:` in every part |
+| `dead_air` | Shorten the ending or let a note hold through the gap |
+| `masked_bus` or `silent_bus` | Raise its `gain_db`, or lower what covers it |
+| Muddy low end | Keep chords above C3; `Fx { high_pass_hz: .Some(160.0) }` on pads |
+| Mechanical | Different dynamics per phrase, a ramp into the last bar, then `humanize` |
+| Harsh or dull piano | `bright` down or up in steps of 0.15 |
+| One hand hides the other | `--only right` and `--only left` to compare, then change `gain_db` |
+
+## Try before you edit
+
+```sh
+./scripts/bloodsound params star_spangled_banner
+./scripts/bloodsound render star_spangled_banner slow.mp3 --set bpm=72 --set bright=0.3
+./scripts/bloodsound render star_spangled_banner last.wav --section Banner
+```

@@ -1,0 +1,158 @@
+/// Named controls. A piece declares them in `Composer.bind`; the CLI lists them with `--params` and
+/// edits them with `--set NAME=VALUE`, no rebuild. Values are checked against their bounds and a
+/// misspelled name is an error, never ignored.
+namespace bloodsound
+
+pub struct FloatParam {
+    pub name: str
+    pub initial: f64
+    pub min: f64
+    pub max: f64
+    /// Suffix the value may carry, e.g. `dB`.
+    pub unit: str = ""
+    pub help: str = ""
+}
+
+pub struct IntParam {
+    pub name: str
+    pub initial: i64
+    pub min: i64
+    pub max: i64
+    pub help: str = ""
+}
+
+pub struct ChoiceParam {
+    pub name: str
+    pub initial: str
+    pub choices: Vec<str>
+    pub help: str = ""
+}
+
+/// Values hold JSON literals, so numbers stay numbers on the wire.
+@derive(std.Json)
+priv struct BoundParam {
+    name: str
+    @std.Json(rename: "type") kind: str
+    @std.Json(raw: true, rename: "default") initial: str
+    @std.Json(raw: true) value: str
+    @std.Json(raw: true) min: str = "null"
+    @std.Json(raw: true) max: str = "null"
+    unit: str = ""
+    @std.Json(omit_empty: true) choices: Vec<str> = []
+    help: str
+}
+
+pub struct PieceParams {
+    priv sets: Vec<str>
+    priv bound: Vec<BoundParam> = []
+}
+
+/// Wraps the raw `NAME=VALUE` edits in command-line order; a later edit wins.
+pub fn PieceParams.new(move sets: Vec<str>) -> PieceParams {
+    PieceParams { sets }
+}
+
+priv fn PieceParams.has(p: PieceParams, name: str) -> bool {
+    for b in p.bound { if b.name == name { return true } }
+    false
+}
+
+priv fn PieceParams.edit(p: PieceParams, name: str) -> Option<str> fails { Error } {
+    if name.is_empty() || name.contains("=") || p.has(name) {
+        fail err(ErrorKind.Cli, "invalid or duplicate parameter name '$name'")
+    }
+    let prefix = "$name="
+    let found: Option<str> = .None
+    for raw in p.sets {
+        if raw.starts_with(prefix) { found = .Some(raw[prefix.len()..raw.len()].clone()) }
+    }
+    found
+}
+
+priv fn bad_set(name: str, value: str, expected: str) -> Error {
+    err(ErrorKind.Cli, "invalid --set $name='$value': expected $expected")
+}
+
+pub fn PieceParams.float(mut p: PieceParams, move spec: FloatParam) -> f64 fails { Error } {
+    let value = spec.initial
+    if p.edit(spec.name)? is .Some(text) {
+        let expected = "a number in ${spec.min}..${spec.max}${spec.unit}"
+        let digits = if spec.unit.len() > 0 && text.ends_with(spec.unit) { text[0..text.len() - spec.unit.len()].clone() } else { text.clone() }
+        value = try { std.num.parse_f64(digits)? } catch {
+            std.Malformed { .. } => fail bad_set(spec.name, text, expected)
+        }
+        if !(value >= spec.min && value <= spec.max) { fail bad_set(spec.name, text, expected) }
+    }
+    p.bound.push(BoundParam {
+        name: spec.name, kind: "float", unit: spec.unit, help: spec.help
+        initial: std.json.encode(spec.initial), value: std.json.encode(value)
+        min: std.json.encode(spec.min), max: std.json.encode(spec.max)
+    })
+    value
+}
+
+pub fn PieceParams.integer(mut p: PieceParams, move spec: IntParam) -> i64 fails { Error } {
+    let value = spec.initial
+    if p.edit(spec.name)? is .Some(text) {
+        let expected = "an integer in ${spec.min}..${spec.max}"
+        value = try { std.num.parse_i64(text)? } catch {
+            std.Malformed { .. } => fail bad_set(spec.name, text, expected)
+            std.Overflow => fail bad_set(spec.name, text, expected)
+        }
+        if value < spec.min || value > spec.max { fail bad_set(spec.name, text, expected) }
+    }
+    p.bound.push(BoundParam {
+        name: spec.name, kind: "integer", help: spec.help
+        initial: std.json.encode(spec.initial), value: std.json.encode(value)
+        min: std.json.encode(spec.min), max: std.json.encode(spec.max)
+    })
+    value
+}
+
+pub fn PieceParams.choice(mut p: PieceParams, move spec: ChoiceParam) -> str fails { Error } {
+    let value = spec.initial.clone()
+    if p.edit(spec.name)? is .Some(text) { value = text.clone() }
+    if !spec.choices.contains(value) {
+        fail bad_set(spec.name, value, "one of ${std.text.join(spec.choices, ", ")}")
+    }
+    p.bound.push(BoundParam {
+        name: spec.name, kind: "choice", help: spec.help
+        initial: std.json.encode(spec.initial), value: std.json.encode(value), choices: move spec.choices
+    })
+    value
+}
+
+/// Rejects every edit no control claimed. Call it after `bind` and before `compose`.
+pub fn PieceParams.check(p: PieceParams) fails { Error } {
+    for raw in p.sets {
+        let eq = raw.find("=") ?? 0
+        if eq == 0 { fail err(ErrorKind.Cli, "invalid --set '$raw': expected NAME=VALUE") }
+        let name = raw[0..eq].clone()
+        if !p.has(name) { fail err(ErrorKind.Cli, "unknown --set parameter '$name'; --params lists the available names") }
+    }
+}
+
+pub fn PieceParams.to_json(p: PieceParams) -> str {
+    "{\"params\":${std.json.encode(p.bound)}}"
+}
+
+pub fn PieceParams.to_text(p: PieceParams) -> str {
+    if p.bound.is_empty() { return "No editable parameters." }
+    let lines: Vec<str> = []
+    for b in p.bound {
+        let range = if b.choices.len() > 0 { std.text.join(b.choices, "|") } else { "${b.min}..${b.max}${b.unit}" }
+        lines.push("${b.name}=${b.value}${b.unit}  (default ${b.initial}; $range)  ${b.help}")
+    }
+    std.text.join(lines, "\n")
+}
+
+test "params: the last edit wins, bounds hold and unknown names fail" {
+    let p = PieceParams.new(["bpm=100", "bpm=90"])
+    assert p.float(FloatParam { name: "bpm", initial: 120.0, min: 60.0, max: 200.0 })? == 90.0
+    p.check()?
+    let q = PieceParams.new(["bpm=900"])
+    assert (try q.float(FloatParam { name: "bpm", initial: 120.0, min: 60.0, max: 200.0 })) is .Err(_)
+    let r = PieceParams.new(["bmp=90"])
+    let _ = r.float(FloatParam { name: "bpm", initial: 120.0, min: 60.0, max: 200.0 })?
+    assert (try r.check()) is .Err(_)
+}

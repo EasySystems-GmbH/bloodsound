@@ -1,0 +1,328 @@
+/// The ear check an agent can read. `inspect` measures the master, every bus and every section, and
+/// turns what it finds into `Finding`s that name the place and the fix. Errors block `CLEAN`;
+/// advice is a question for taste.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Error, Advice }
+
+pub struct Finding {
+    pub severity: Severity
+    /// Stable slug, e.g. `silent_bus`.
+    pub rule: str
+    /// Where: a bus, a section or a time.
+    pub place: str
+    pub detail: str
+    pub fix: str
+}
+
+/// Level and tone of one stretch of audio, in dBFS RMS.
+@derive(Copy)
+pub struct Tone {
+    pub rms_db: f32
+    /// Below 120 Hz.
+    pub low_db: f32
+    /// 120 Hz to 4 kHz.
+    pub mid_db: f32
+    /// Above 4 kHz.
+    pub high_db: f32
+}
+
+pub struct Reading {
+    pub name: str
+    pub start_ms: u64
+    pub end_ms: u64
+    pub tone: Tone
+}
+
+pub struct Verdict {
+    pub title: str
+    pub qa: audio.QaReport
+    pub buses: Vec<Reading>
+    pub sections: Vec<Reading>
+    pub findings: Vec<Finding>
+}
+
+priv const SILENT_DB: f32 = -70.0
+
+fn power_db(sum: f64, n: u64) -> f32 {
+    if n == 0 { return -120.0 }
+    let p = sum / n.to_f64()
+    if p <= 1.0e-12 { -120.0 } else { (10.0 * std.f64.log10(p)).to_f32() }
+}
+
+/// Measures frames `[from, to)` of 48 kHz stereo.
+pub fn Tone.measure(buf: audio.Buffer, from: u64, to: u64) -> Tone {
+    let end = std.num.min(to, buf.frames())
+    if from >= end { return Tone { rms_db: -120.0, low_db: -120.0, mid_db: -120.0, high_db: -120.0 } }
+    let below = audio.CytomicSvf.new(120.0, 0.707)
+    let above = audio.CytomicSvf.new(4000.0, 0.707)
+    let all: f64 = 0.0
+    let low: f64 = 0.0
+    let mid: f64 = 0.0
+    let high: f64 = 0.0
+    for i in from..end {
+        let l = buf.samples[i * 2].to_f64()
+        let r = buf.samples[i * 2 + 1].to_f64()
+        all += 0.5 * (l * l + r * r)
+        let (lp, rest) = below.step_lp_hp((0.5 * (l + r)).to_f32())
+        let (band, hp) = above.step_lp_hp(rest)
+        low += lp.to_f64() * lp.to_f64()
+        mid += band.to_f64() * band.to_f64()
+        high += hp.to_f64() * hp.to_f64()
+    }
+    let n = end - from
+    Tone { rms_db: power_db(all, n), low_db: power_db(low, n), mid_db: power_db(mid, n), high_db: power_db(high, n) }
+}
+
+priv fn db(x: f32) -> str { audio.fmt_fixed(x, 1u32) }
+
+priv fn finding(severity: Severity, rule: str, place: str, detail: str, fix: str) -> Finding {
+    Finding { severity, rule: rule.clone(), place: place.clone(), detail: detail.clone(), fix: fix.clone() }
+}
+
+/// `1:07.250`
+pub fn clock(ms: u64) -> str {
+    let s = (ms / 1000) % 60
+    let pad = if s < 10 { "0" } else { "" }
+    let frac = ms % 1000
+    let zeros = if frac < 10 { "00" } else if frac < 100 { "0" } else { "" }
+    "${ms / 60_000}:$pad$s.$zeros$frac"
+}
+
+/// Verifies `master`, the bounce of `piece`.
+pub fn inspect(piece: Piece, master: audio.Buffer) -> Verdict {
+    let t = piece.target
+    let seam: Option<f32> = if piece.kind is .Loop { .Some(0.05) } else { .None }
+    let qa = audio.analyze_qa_loop(master, t.lufs, t.tolerance_lu, t.ceiling_dbtp + 0.1, seam)
+    let v = Verdict { title: piece.title.clone(), qa, buses: [], sections: [], findings: [] }
+    let frames = master.frames()
+    for b in piece.mix.buses {
+        v.buses.push(Reading { name: b.name.clone(), start_ms: 0, end_ms: qa.duration_ms, tone: Tone.measure(b.audio, 0, b.audio.frames()) })
+    }
+    for s in piece.form.sections {
+        let from = piece.form.start_ns(s.span)
+        let to = piece.form.end_ns(s.span)
+        v.sections.push(Reading {
+            name: s.name.clone(), start_ms: from / 1_000_000, end_ms: to / 1_000_000
+            tone: Tone.measure(master, audio.ns_to_frame(from, audio.SR), audio.ns_to_frame(to, audio.SR))
+        })
+    }
+    check_signal(mut v, piece)
+    check_buses(mut v)
+    check_arrangement(mut v, piece, master, frames)
+    v
+}
+
+priv fn check_signal(mut v: Verdict, piece: Piece) {
+    let qa = v.qa
+    let t = piece.target
+    let whole = "master"
+    if !(qa.rms_dbfs > SILENT_DB) {
+        v.findings.push(finding(.Error, "silent_master", whole, "the master is silent", "check that lanes start inside the form and velocities are above 0"))
+        return
+    }
+    if !(piece.kind is .Effect) && (qa.integrated_lufs - t.lufs).abs() > t.tolerance_lu {
+        v.findings.push(finding(.Error, "loudness", whole, "${db(qa.integrated_lufs)} LUFS, target ${db(t.lufs)}", "the limiter ran out of headroom: lower the loudest transient bus or lower Target.lufs"))
+    }
+    if qa.true_peak_dbtp > t.ceiling_dbtp + 0.1 {
+        v.findings.push(finding(.Error, "true_peak", whole, "${db(qa.true_peak_dbtp)} dBTP over the ${db(t.ceiling_dbtp)} ceiling", "master once; do not add gain after Piece.bounce"))
+    }
+    if qa.clipped_samples > 0 {
+        v.findings.push(finding(.Error, "clipping", whole, "${qa.clipped_samples} clipped samples", "lower the hottest bus"))
+    }
+    if qa.click_count > 0 && !(piece.kind is .Effect) {
+        v.findings.push(finding(.Error, "clicks", whole, "${qa.click_count} sample discontinuities", "solo buses with --only to find it; lengthen an attack or a fade"))
+    }
+    if qa.dc_offset >= 0.005 {
+        v.findings.push(finding(.Error, "dc_offset", whole, "DC ${audio.fmt_fixed(qa.dc_offset, 4u32)}", "set Fx.high_pass_hz to 20..30 on the offending bus"))
+    }
+    if qa.stereo_correlation < 0.0 {
+        v.findings.push(finding(.Error, "mono_cancel", whole, "stereo correlation ${audio.fmt_fixed(qa.stereo_correlation, 2u32)}: it thins out in mono", "reduce BusOptions.width or chorus on the widest bus"))
+    }
+    if piece.kind is .Loop && !qa.seam_ok {
+        v.findings.push(finding(.Error, "loop_seam", whole, "step of ${audio.fmt_fixed(qa.seam_delta, 4u32)} at the wrap", "give Mix.looped a longer tail"))
+    }
+}
+
+priv fn check_buses(mut v: Verdict) {
+    let loudest: f32 = -120.0
+    for b in v.buses { loudest = std.num.max(loudest, b.tone.rms_db) }
+    for i in 0..v.buses.len() {
+        let b = v.buses[i].tone
+        let name = v.buses[i].name.clone()
+        if b.rms_db <= SILENT_DB {
+            v.findings.push(finding(.Error, "silent_bus", name, "no audible signal", "its lanes may sit outside the form, or the gain is too low"))
+            continue
+        }
+        // Quiet overall is fine for a hat; quiet in every band means nobody hears it.
+        let low: f32 = -120.0
+        let mid: f32 = -120.0
+        let high: f32 = -120.0
+        for j in 0..v.buses.len() {
+            if i == j { continue }
+            low = std.num.max(low, v.buses[j].tone.low_db)
+            mid = std.num.max(mid, v.buses[j].tone.mid_db)
+            high = std.num.max(high, v.buses[j].tone.high_db)
+        }
+        let gap = std.num.min(low - b.low_db, std.num.min(mid - b.mid_db, high - b.high_db))
+        if v.buses.len() > 1 && gap > 18.0 {
+            v.findings.push(finding(.Advice, "masked_bus", name, "${db(gap)} dB under other buses in every band", "raise it about ${db(gap - 10.0)} dB, or move it to a free octave"))
+        }
+    }
+}
+
+priv fn check_arrangement(mut v: Verdict, piece: Piece, master: audio.Buffer, frames: u64) {
+    if piece.kind is .Effect { return }
+    // Dead air: a second and a half below -60 dBFS inside the piece.
+    let hop: u64 = 4800
+    let run: u64 = 0
+    let blocks = frames / hop
+    for k in 0..blocks {
+        let quiet = Tone.measure(master, k * hop, (k + 1) * hop).rms_db < -60.0
+        if quiet { run += 1 }
+        if (!quiet || k + 1 == blocks) && run >= 15 {
+            let end = if quiet { k + 1 } else { k }
+            v.findings.push(finding(.Error, "dead_air", clock((end - run) * 100), "${run * 100} ms of silence", "extend a tail or start the next section earlier"))
+        }
+        if !quiet { run = 0 }
+    }
+    if piece.kind is .Song && frames > 9600 {
+        // Before the 12 ms edge guard: what the fade had to cut off.
+        let tail = Tone.measure(master, frames - 5400, frames - 600).rms_db
+        if tail > -38.0 {
+            v.findings.push(finding(.Error, "chopped_end", clock(v.qa.duration_ms), "still at ${db(tail)} dBFS when the file stops", "add an outro section, or end the lanes a bar before the form does"))
+        }
+    }
+    for i in 1..std.num.max(v.sections.len(), 1) {
+        let a = v.sections[i - 1].tone
+        let b = v.sections[i].tone
+        let change = std.num.max((a.low_db - b.low_db).abs(), std.num.max((a.mid_db - b.mid_db).abs(), (a.high_db - b.high_db).abs()))
+        if change < 1.0 {
+            let place = "${v.sections[i - 1].name} -> ${v.sections[i].name}"
+            v.findings.push(finding(.Advice, "flat_transition", place, "every band moves less than 1 dB", "add or remove a bus at the boundary so the new section reads"))
+        }
+    }
+    if v.qa.sub_db > v.qa.mid_db + 9.0 {
+        v.findings.push(finding(.Advice, "bass_heavy", "master", "sub sits ${db(v.qa.sub_db - v.qa.mid_db)} dB over the mids", "lower the bass or kick bus; phones will only play the rest"))
+    }
+}
+
+pub fn Verdict.clean(v: Verdict) -> bool {
+    for f in v.findings { if f.severity is .Error { return false } }
+    true
+}
+
+pub fn Verdict.to_text(v: Verdict) -> str {
+    let q = v.qa
+    let out: Vec<str> = []
+    out.push("${v.title}  ${clock(q.duration_ms)}  ${db(q.integrated_lufs)} LUFS  ${db(q.true_peak_dbtp)} dBTP  LRA ${db(q.lra_lu)}  corr ${audio.fmt_fixed(q.stereo_correlation, 2u32)}")
+    out.push("  section / bus       rms    low    mid   high   (dBFS)")
+    for s in v.sections { out.push("  ${row(s.name, s.tone)}   ${clock(s.start_ms)}") }
+    for b in v.buses { out.push("  ${row("· ${b.name}", b.tone)}") }
+    for f in v.findings {
+        let tag = if f.severity is .Error { "ERROR" } else { "advice" }
+        out.push("$tag ${f.rule} [${f.place}]: ${f.detail}. Fix: ${f.fix}.")
+    }
+    out.push(if v.clean() { "CLEAN" } else { "NOT CLEAN" })
+    std.text.join(out, "\n")
+}
+
+priv fn row(name: str, t: Tone) -> str {
+    let s = name.clone()
+    let width: u64 = 0
+    for _ in name.chars() { width += 1 }
+    for _ in std.num.min(width, 16)..16 { s.push(" ") }
+    for x in [t.rms_db, t.low_db, t.mid_db, t.high_db] {
+        let n = db(x)
+        for _ in std.num.min(n.len(), 7)..7 { s.push(" ") }
+        s.push(n)
+    }
+    s
+}
+
+@derive(std.Json)
+priv struct ReadingJson { name: str, start_ms: u64, end_ms: u64, @std.Json(raw: true) rms_db: str, @std.Json(raw: true) low_db: str, @std.Json(raw: true) mid_db: str, @std.Json(raw: true) high_db: str }
+
+@derive(std.Json)
+priv struct FindingJson { severity: str, rule: str, place: str, detail: str, fix: str }
+
+@derive(std.Json)
+priv struct VerdictJson {
+    title: str
+    clean: bool
+    findings: Vec<FindingJson>
+    sections: Vec<ReadingJson>
+    buses: Vec<ReadingJson>
+    @std.Json(raw: true) qa: str
+}
+
+priv fn readings(xs: [Reading]) -> Vec<ReadingJson> {
+    let out: Vec<ReadingJson> = []
+    for r in xs {
+        out.push(ReadingJson {
+            name: r.name.clone(), start_ms: r.start_ms, end_ms: r.end_ms
+            rms_db: db(r.tone.rms_db), low_db: db(r.tone.low_db), mid_db: db(r.tone.mid_db), high_db: db(r.tone.high_db)
+        })
+    }
+    out
+}
+
+pub fn Verdict.to_json(v: Verdict) -> str {
+    let findings: Vec<FindingJson> = []
+    for f in v.findings {
+        let severity = if f.severity is .Error { "error" } else { "advice" }
+        findings.push(FindingJson { severity, rule: f.rule.clone(), place: f.place.clone(), detail: f.detail.clone(), fix: f.fix.clone() })
+    }
+    std.json.encode(VerdictJson {
+        title: v.title.clone(), clean: v.clean(), findings
+        sections: readings(v.sections), buses: readings(v.buses), qa: v.qa.to_json()
+    })
+}
+
+priv fn tone_piece(hz: f64, seconds: u64, kind: PieceKind) -> Piece {
+    let form = Form.new(audio.BeatGrid.new(120.0))
+    let _ = form.push("All", (seconds / 2).to_u32())
+    let mix = Mix.new(form.duration_ns())
+    let frames = seconds * 48_000
+    let buf = audio.Buffer.silent(audio.SR, frames)
+    for i in 0..frames {
+        let x = (0.2 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / 48_000.0)).to_f32()
+        buf.samples[i * 2] = x
+        buf.samples[i * 2 + 1] = x
+    }
+    mix.insert("tone", move buf, BusOptions {})
+    Piece { title: "tone", kind, form, mix }
+}
+
+priv fn has_rule(v: Verdict, rule: str) -> bool {
+    for f in v.findings { if f.rule == rule { return true } }
+    false
+}
+
+test "verdict: a tone that stops dead is a chopped end" {
+    let p = tone_piece(440.0, 4, PieceKind.Song)
+    let v = inspect(p, p.bounce())
+    assert has_rule(v, "chopped_end")
+    assert !v.clean()
+}
+
+test "verdict: silence is an error, on the bus and the master" {
+    let p = tone_piece(0.0, 4, PieceKind.Song)
+    let v = inspect(p, p.bounce())
+    assert has_rule(v, "silent_master") && has_rule(v, "silent_bus")
+}
+
+test "verdict: bands separate low from high" {
+    let low = tone_piece(50.0, 2, PieceKind.Effect)
+    let high = tone_piece(9000.0, 2, PieceKind.Effect)
+    let a = Tone.measure(low.mix.buses[0].audio, 0, 96_000)
+    let b = Tone.measure(high.mix.buses[0].audio, 0, 96_000)
+    assert a.low_db > a.high_db + 30.0
+    assert b.high_db > b.low_db + 30.0
+}
+
+test "verdict: clock" {
+    assert clock(67_250) == "1:07.250"
+    assert clock(5) == "0:00.005"
+}

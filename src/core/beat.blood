@@ -1,0 +1,57 @@
+/// Drum patterns in bars. One character string per bar; its length sets the grid, so 16 characters in
+/// 4/4 are sixteenths, 8 are eighths and 12 are swung triplets. Hits follow the form's tempo, ramps
+/// and holds like every written part.
+namespace bloodsound
+
+/// Kit pieces, numbered as in General MIDI.
+@derive(Copy, Eq, Show)
+pub enum Drum { Kick, Rim, Snare, ClosedHat, OpenHat, LowTom, HighTom, Crash, Ride }
+
+pub fn Drum.midi(d: Drum) -> u8 {
+    match d {
+        .Kick => 36u8
+        .Rim => 37u8
+        .Snare => 38u8
+        .ClosedHat => 42u8
+        .LowTom => 45u8
+        .OpenHat => 46u8
+        .HighTom => 48u8
+        .Crash => 49u8
+        .Ride => 51u8
+    }
+}
+
+/// Writes `pattern` for one kit piece over `span`, repeating it as needed. `x` hits, `X` accents,
+/// `o` is a ghost note, `.` rests and `|` separates bars: `"x.....x..... | x.....x..x.."`.
+pub fn Part.drum(mut p: Part, form: Form, span: BarSpan, drum: Drum, pattern: str) fails { Error } {
+    let bars: Vec<str> = []
+    for raw in pattern.split("|") { bars.push(raw.trim().clone()) }
+    for b in 0..bars.len() {
+        if bars[b].is_empty() || bars[b].len() > 96 { fail err(ErrorKind.Music, "$drum pattern, bar ${b + 1}: needs 1..96 characters") }
+    }
+    let meter = form.grid.beats_per_bar.to_f64()
+    for bar in span.first..span.last + 1u32 {
+        let text = bars[(bar - span.first).to_u64() % bars.len()].clone()
+        for i in 0..text.len() {
+            let ch = text.byte(i)
+            let vel: f32 = if ch == 'X' { 0.95 } else if ch == 'x' { 0.68 } else if ch == 'o' { 0.28 } else if ch == '.' { 0.0 } else {
+                fail err(ErrorKind.Music, "$drum pattern '$text': bad character at step ${i + 1}; use x, X, o and .")
+            }
+            if vel == 0.0 { continue }
+            let at = form.at_ns(bar, 1.0 + meter * i.to_f64() / text.len().to_f64())
+            p.notes.push(Note { at_ns: at, dur_ns: 60_000_000, midi: drum.midi().to_f32(), vel })
+        }
+    }
+}
+
+test "beat: a twelve-step bar swings and a pattern repeats over its span" {
+    let form = Form.meter(120.0, 4u32)
+    let all = form.push("A", 3u32)
+    let p = Part.new()
+    p.drum(form, all, Drum.Ride, "x..x.xx..x.x | X...........")?
+    assert p.notes.len() == 6 + 1 + 6
+    assert p.notes[2].at_ns / 1_000_000 == 833
+    assert p.notes[6].at_ns == 2_000_000_000 && p.notes[6].vel > 0.9
+    assert (try p.drum(form, all, Drum.Kick, "x.q.")) is .Err(_)
+    assert (try p.drum(form, all, Drum.Kick, "x... | ")) is .Err(_)
+}

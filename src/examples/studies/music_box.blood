@@ -1,0 +1,67 @@
+/// Build your own instrument: a music box defined in this file, playing Ode to Joy (Beethoven, 1824)
+/// over a plucked string. Implement `Instrument` and every `Part` or `Line` can play it.
+namespace bloodsound.music_box
+
+/// A steel tine: three inharmonic sines that die away, higher ones first.
+@derive(Copy)
+priv struct MusicBox { ring_s: f64 }
+
+impl bloodsound.Instrument for MusicBox {
+    fn play(i: MusicBox, notes: [bloodsound.Note], dur_ns: u64, seed: u64) -> audio.Buffer {
+        let out = audio.Buffer.silent(audio.SR, audio.ns_to_frame(dur_ns, audio.SR))
+        let _ = seed
+        for n in notes {
+            let start = audio.ns_to_frame(n.at_ns, audio.SR)
+            let hz = 440.0 * std.f64.exp2((n.midi.to_f64() - 69.0) / 12.0)
+            for (ratio, level, ring) in [(1.0f64, 1.0f64, 1.0f64), (2.76f64, 0.30f64, 0.35f64), (5.40f64, 0.12f64, 0.12f64)] {
+                if hz * ratio > 16_000.0 { continue }
+                for f in start..std.num.min(out.frames(), start + (i.ring_s * ring * 5.0 * audio.SR_F64).to_u64()) {
+                    let t = (f - start).to_f64() / audio.SR_F64
+                    let env = std.num.min(t / 0.0008, 1.0) * std.f64.exp(-t / (i.ring_s * ring))
+                    let x = (0.25 * n.vel.to_f64() * level * env * std.f64.sin(std.f64.TAU * hz * ratio * t)).to_f32()
+                    out.samples[f * 2] += x
+                    out.samples[f * 2 + 1] += x
+                }
+            }
+        }
+        out
+    }
+}
+
+@derive(Copy)
+priv struct Ode { bpm: f64, ring: f64 }
+
+impl bloodsound.Composer for Ode {
+    fn bind(mut p: bloodsound.PieceParams) -> Ode fails { bloodsound.Error } {
+        Ode {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 96.0, min: 50.0, max: 180.0, help: "Quarter notes per minute" })?
+            ring: p.float(bloodsound.FloatParam { name: "ring", initial: 0.45, min: 0.1, max: 2.0, unit: "s", help: "How long a tine rings" })?
+        }
+    }
+
+    fn compose(c: Ode) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let _ = form.push("Theme", 8u32)
+        form.ramp((7u32, 3.0), (8u32, 3.0), c.bpm * 0.7)
+        // Room for the last notes to die away.
+        form.hold(8u32, 4.0, 1.0)
+
+        let tune = bloodsound.Part.new()
+        tune.write(form, 1, "mf E5:q E5:q F5:q G5:q | G5:q F5:q E5:q D5:q | C5:q C5:q D5:q E5:q | E5:q. D5:e D5:h")?
+        tune.write(form, 5, "f E5:q E5:q F5:q G5:q | G5:q F5:q E5:q D5:q | C5:q C5:q D5:q E5:q | mf D5:q. C5:e C5:h")?
+        tune.humanize(5.0, 0.04, 5)
+
+        let strings = bloodsound.Part.new()
+        strings.write(form, 1, "mp C3:q G3:q C4:q G3:q | G2:q D3:q G3:q D3:q | A2:q E3:q A3:q E3:q | G2:q D3:q G3:h")?
+        strings.write(form, 5, "C3:q G3:q C4:q G3:q | G2:q D3:q G3:q D3:q | A2:q E3:q F2:q C3:q | G2:q. G2:e [C3 G3]:h")?
+
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        mix.play("music_box", tune.notes.view_of(), MusicBox { ring_s: c.ring }, bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.2 } })
+        mix.play("strings", strings.notes.view_of(), bloodsound.PluckedString {}, bloodsound.BusOptions { gain_db: -3.0 })
+        bloodsound.Piece { title: "Ode to Joy (music box)", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Ode>(std.os.args()) }
+}

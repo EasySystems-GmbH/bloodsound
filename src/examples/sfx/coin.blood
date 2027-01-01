@@ -1,0 +1,30 @@
+/// A pickup sound: a small tick, then two rising chimes a fourth apart.
+namespace bloodsound.coin
+
+@derive(Copy)
+priv struct Coin { pitch: f64, gap: f64 }
+
+impl bloodsound.Composer for Coin {
+    fn bind(mut p: bloodsound.PieceParams) -> Coin fails { bloodsound.Error } {
+        Coin {
+            pitch: p.float(bloodsound.FloatParam { name: "pitch", initial: 988.0, min: 300.0, max: 2400.0, unit: "Hz", help: "First chime" })?
+            gap: p.float(bloodsound.FloatParam { name: "gap", initial: 75.0, min: 20.0, max: 200.0, unit: "ms", help: "Time between the chimes" })?
+        }
+    }
+
+    fn compose(c: Coin) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(75.0, 1u32)
+        let _ = form.push("Coin", 1u32)
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let tr = mix.track()
+        tr.tap(0, c.pitch * 2.0, 0.6, 18.0, 0.5, 0.0, 0.25)
+        tr.chime(4_000_000, c.pitch, 130.0, 0.35, -0.1, 0.5)
+        tr.chime(audio.ms_to_ns(c.gap), c.pitch * 1.3348, 620.0, 0.35, 0.1, 0.7)
+        mix.insert_track("coin", move tr, bloodsound.BusOptions {})
+        bloodsound.Piece { title: "Coin", kind: bloodsound.PieceKind.Effect, form, mix }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Coin>(std.os.args()) }
+}

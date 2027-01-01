@@ -1,0 +1,78 @@
+/// A finished composition: title, form, mix and delivery target. A piece is a pure value; the same
+/// parameters always produce the same samples.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum PieceKind {
+    /// Plays once, mastered to a loudness target.
+    Song
+    /// Wraps seamlessly, mastered to a loudness target.
+    Loop
+    /// A one-shot sound, normalized to a true-peak ceiling because LUFS is meaningless on short hits.
+    Effect
+}
+
+@derive(Copy)
+pub struct Target {
+    pub lufs: f32 = -14.0
+    pub ceiling_dbtp: f32 = -1.5
+    /// Allowed distance from `lufs` before verification fails.
+    pub tolerance_lu: f32 = 1.0
+}
+
+pub struct Piece {
+    pub title: str
+    pub kind: PieceKind = PieceKind.Song
+    pub form: Form
+    pub mix: Mix
+    pub target: Target = Target {}
+}
+
+/// What a piece file implements. `bind` only declares controls, so `--params` answers instantly;
+/// `compose` does the synthesis.
+pub trait Composer {
+    fn bind(mut p: PieceParams) -> Self fails { Error }
+    fn compose(c: Self) -> Piece fails { Error }
+}
+
+/// The delivered master.
+pub fn Piece.bounce(p: Piece) -> audio.Buffer {
+    let raw = p.mix.sum()
+    match p.kind {
+        .Loop => audio.master_loop(raw, p.target.lufs, p.target.ceiling_dbtp, 500.0)
+        .Song => {
+            guard_edges(mut raw)
+            audio.master_buffer_lufs(raw, p.target.lufs, p.target.ceiling_dbtp)
+        }
+        .Effect => {
+            guard_edges(mut raw)
+            normalize_peak(mut raw, p.target.ceiling_dbtp)
+            raw
+        }
+    }
+}
+
+/// 1 ms in, 12 ms out: removes a cut-off click without softening the first transient audibly.
+priv fn guard_edges(mut b: audio.Buffer) {
+    let frames = b.frames()
+    let head = std.num.min(frames, 48)
+    for i in 0..head {
+        let g = i.to_f32() / head.to_f32()
+        b.samples[i * 2] *= g
+        b.samples[i * 2 + 1] *= g
+    }
+    let tail = std.num.min(frames, 576)
+    for i in 0..tail {
+        let g = i.to_f32() / tail.to_f32()
+        let at = (frames - 1 - i) * 2
+        b.samples[at] *= g
+        b.samples[at + 1] *= g
+    }
+}
+
+priv fn normalize_peak(mut b: audio.Buffer, ceiling_dbtp: f32) {
+    let peak = audio.measure_lufs(b.samples.view_of(), b.sample_rate).true_peak_dbtp
+    if !(peak > -90.0) { return }
+    let g = audio.db_to_lin(ceiling_dbtp - 0.05 - peak)
+    for i in 0..b.samples.len() { b.samples[i] *= g }
+}

@@ -1,0 +1,36 @@
+/// `bloodsound inspect`: the same measurements and picture for any WAV, e.g. a reference track.
+namespace bloodsound.inspect_cli
+
+@derive(cli.Command)
+priv struct InspectCli {
+    @cli.Command(positional: true, help: "WAV file")
+    input: str
+    @cli.Command(long: "picture", value_name: "FILE.png", help: "Draw waveform and spectrogram")
+    picture: Option<str>
+    @cli.Command(long: "json", help: "Machine-readable output")
+    json: bool
+}
+
+priv fn inspect_file(opts: InspectCli) needs { std.sys.Fs, std.sys.Stdio } fails { bloodsound.Error } {
+    let buf = bloodsound.read_wav(opts.input)?
+    let qa = audio.analyze_qa(buf, -14.0, 100.0, 0.0)
+    std.sys.Stdio.eprintln("measured at 48 kHz; no loudness target applies")
+    try { std.sys.Stdio.write_out("${if opts.json { qa.to_json() } else { qa.to_table() }}\n")? } catch {
+        std.sys.IoError { .. } => fail bloodsound.err(bloodsound.ErrorKind.Io, "cannot write to stdout")
+    }
+    if opts.picture is .Some(path) {
+        let form = bloodsound.Form.meter(60.0, 1u32)
+        let _ = form.push("File", std.num.max(qa.duration_ms / 1000, 1).to_u32())
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        bloodsound.write_png(path, bloodsound.sound_picture(bloodsound.Piece { title: "inspect", form, mix }, buf))?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } {
+        let opts = try { cli.parse_versioned<InspectCli>("bloodsound inspect", "0.1.0", std.os.args())? } catch { u => return cli.report(u) }
+        try { inspect_file(opts)?; 0u8 } catch {
+            bloodsound.Error { detail, .. } => { std.sys.Stdio.eprintln("bloodsound: $detail"); 1u8 }
+        }
+    }
+}

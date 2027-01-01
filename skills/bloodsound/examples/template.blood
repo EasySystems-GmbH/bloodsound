@@ -1,0 +1,32 @@
+/// One line that says what this piece is.
+namespace bloodsound.PIECE_NAME
+
+@derive(Copy)
+priv struct Song { bpm: f64 }
+
+impl bloodsound.Composer for Song {
+    fn bind(mut p: bloodsound.PieceParams) -> Song fails { bloodsound.Error } {
+        Song { bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 100.0, min: 40.0, max: 200.0, help: "Quarter notes per minute" })? }
+    }
+
+    fn compose(c: Song) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let _ = form.push("Theme", 4u32)
+        // The last chord needs a bar to ring out.
+        let _ = form.push("Ring out", 1u32)
+
+        let right = bloodsound.Part.new()
+        right.write(form, 1, "mf C4:q E4:q G4:q E4:q | F4:q A4:q G4:h | E4:q G4:q F4:q D4:q | C4:w | r:w")?
+        let left = bloodsound.Part.new()
+        left.write(form, 1, "p * C3:h G3:h | * F2:h * G2:h | * C3:h * G2:h | * [C2 C3]:w | r:w")?
+
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        mix.play("right", right.notes.view_of(), bloodsound.Piano { pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions {})
+        mix.play("left", left.notes.view_of(), bloodsound.Piano { pedal_ns: left.pedal_ns.clone() }, bloodsound.BusOptions {})
+        bloodsound.Piece { title: "PIECE_NAME", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Song>(std.os.args()) }
+}

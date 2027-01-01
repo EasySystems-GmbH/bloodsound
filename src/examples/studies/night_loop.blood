@@ -1,0 +1,55 @@
+/// A seamless eight-bar loop: drum machine, ducked bass, pad and a pluck that follows the chords.
+namespace bloodsound.night_loop
+
+priv struct NightLoop { bpm: f64, swing: f64, duck: f64, chords: str }
+
+impl bloodsound.Composer for NightLoop {
+    fn bind(mut p: bloodsound.PieceParams) -> NightLoop fails { bloodsound.Error } {
+        NightLoop {
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 112.0, min: 70.0, max: 150.0, help: "Beats per minute" })?
+            swing: p.float(bloodsound.FloatParam { name: "swing", initial: 54.0, min: 50.0, max: 70.0, help: "MPC swing percent" })?
+            duck: p.float(bloodsound.FloatParam { name: "duck", initial: 6.0, min: 0.0, max: 18.0, unit: "dB", help: "How far the kick pushes bass and pad down" })?
+            chords: p.choice(bloodsound.ChoiceParam { name: "chords", initial: "1 6 3 7", choices: ["1 6 3 7", "1 4 6 5", "6 7 1 1"], help: "Scale degrees, one per bar" })?
+        }
+    }
+
+    fn compose(c: NightLoop) -> bloodsound.Piece fails { bloodsound.Error } {
+        let key = audio.Key.minor(9u8)
+        let groove = audio.Groove.mpc(c.bpm, c.swing.to_f32())
+        let form = bloodsound.Form.new(groove.grid)
+        let a = form.push("A", 4u32)
+        let b = form.push("B", 4u32)
+        let all = form.all()
+        let chords = bloodsound.progression(c.chords)?
+
+        let mix = bloodsound.Mix.looped(form.duration_ns(), 2_500_000_000)
+        mix.duck_on(bloodsound.step_hits(groove.grid, all, "x...x...x...x..."))
+
+        let drums = mix.score(groove, key)
+        let kit = audio.Rack.braun_kit()
+        drums.drums(kit, audio.PadRole.Kick, 1u32, 8u32, "x...x...x...x...", "9...8...9...8...")
+        drums.drums(kit, audio.PadRole.Clap, 1u32, 8u32, "....x.......x...", "....8.......8...")
+        drums.drums(kit, audio.PadRole.ClosedHat, b.first, b.last, "..x...x...x...xx", "..6...5...6...53")
+        mix.insert_score("drums", drums, bloodsound.BusOptions {})
+
+        let duck = c.duck.to_f32()
+        let bass = bloodsound.Line.new(groove, key)
+        bass.arpeggio(all, chords.view_of(), 1u32, "1~.1..1~..1.5~8.", bloodsound.LaneOptions { octave: 2 })?
+        mix.play("bass", bass.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, bloodsound.BusOptions { gain_db: -3.0, duck_db: duck })
+
+        let pad = bloodsound.Line.new(groove, key)
+        pad.chords(all, chords.view_of(), bloodsound.ChordOptions { octave: 3 })
+        mix.play("pad", pad.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pad() }, bloodsound.BusOptions { gain_db: -7.0, duck_db: duck, fx: bloodsound.Fx { high_pass_hz: .Some(180.0), reverb_mix: 0.25 } })
+
+        let pluck = bloodsound.Line.new(groove, key)
+        pluck.arpeggio(a, chords.view_of(), 1u32, "1..3..5...8.5...", bloodsound.LaneOptions { octave: 4 })?
+        pluck.arpeggio(b, chords.view_of(), 1u32, "1.35.8.53.5.8.53", bloodsound.LaneOptions { octave: 4 })?
+        mix.play("pluck", pluck.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_pluck() }, bloodsound.BusOptions { gain_db: -1.5, pan: 0.15, fx: bloodsound.Fx { delay_ms: 60_000.0 / c.bpm.to_f32() * 0.75, delay_mix: 0.25, reverb_mix: 0.15 } })
+
+        bloodsound.Piece { title: "Night Loop", kind: bloodsound.PieceKind.Loop, form, mix }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<NightLoop>(std.os.args()) }
+}
