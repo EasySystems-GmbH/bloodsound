@@ -8,7 +8,7 @@ A piece is one source file. You write the notes, the timing and the instruments;
 
 ```sh
 ./scripts/bloodsound setup
-./scripts/bloodsound samples all      # recorded piano, drums and bass, about 1 GB
+./scripts/bloodsound samples all      # recorded piano, drums, bass and orchestra, about 1.4 GB
 ./scripts/bloodsound play star_spangled_banner
 ./scripts/bloodsound render happy_birthday birthday.mp3
 ```
@@ -39,6 +39,8 @@ Swap the recorded grand for `double_bass_map()` or `jazz_kit_map()`, or use `mix
 |---|---|
 | [star_spangled_banner](src/examples/flagship/star_spangled_banner.blood) | Recorded grand piano, four phrases, fermata and ritardando |
 | [happy_birthday](src/examples/flagship/happy_birthday.blood) | Recorded grand piano, the shortest complete arrangement |
+| [star_spangled_orchestra](src/examples/flagship/star_spangled_orchestra.blood) | The anthem for ten orchestra parts, from solo horn to tutti |
+| [easymedia_jingle](src/examples/flagship/easymedia_jingle.blood) | Seven-second sound logo on the notes E A E D A, `--set style=lounge` or `modern` |
 | [when_the_saints](src/examples/flagship/when_the_saints.blood) | Recorded swing trio: grand piano, walking bass and a drum kit with fills |
 | [music_box](src/examples/studies/music_box.blood) | An instrument built inside the piece |
 | [night_loop](src/examples/studies/night_loop.blood) | Drums, bass, pad and pluck in a seamless loop |

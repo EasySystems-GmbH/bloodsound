@@ -1,0 +1,123 @@
+/// The Star-Spangled Banner for orchestra. Tune by John Stafford Smith (c. 1773), public domain.
+/// The horn begins alone over quiet strings, the violins answer, the winds take the third phrase, and
+/// everyone plays the last.
+namespace bloodsound.star_spangled_orchestra
+
+priv struct Anthem { sound: str, bpm: f64, hall: f64 }
+
+// Bars 1 to 8.
+priv const DAWN_HORN: str =
+    "f Bb3:q D4:q F4:q | Bb4:h D5:e. C5:s | Bb4:q D4:q E4:q | F4:h F4:e F4:e | D5:q. C5:e Bb4:q | A4:h G4:e. A4:s | Bb4:q Bb4:q F4:q | D4:q Bb3:q F4:e. D4:s"
+priv const VERSE_VIOLA: str =
+    "[F3 D4]:h. | [F3 D4]:h. | [G3 D4]:h [G3 Bb3]:q | [A3 C4]:h. | [F3 D4]:h. | [A3 Eb4]:h. | [F3 D4]:h [G3 D4]:q | [F3 D4]:h."
+priv const VERSE_CELLO: str =
+    "Bb2:h. | Bb2:h D3:q | G2:h C3:q | F2:h. | Bb2:h. | F2:h. | Bb2:h G2:q | Bb2:h."
+priv const VERSE_BASS: str =
+    "Bb1:q r:h | Bb1:q r:q D2:q | G1:q r:q C2:q | F1:q r:q C2:q | Bb1:q r:h | F1:q r:q C2:q | Bb1:q r:q G1:q | Bb1:q F1:q r:q"
+
+// Bars 9 to 16.
+priv const STRIPES_VIOLIN: str =
+    "f Bb4:q D5:q F5:q | Bb5:h D6:e. C6:s | Bb5:q D5:q E5:q | F5:h F5:e F5:e | f D6:q. C6:e Bb5:q | A5:h G5:e. A5:s | Bb5:q Bb5:q F5:q | D5:q Bb4:q r:q"
+priv const STRIPES_CLARINET: str =
+    "mp r:h. | D4:q F4:q Bb4:q | G4:h Bb4:q | A4:q C5:q A4:q | F4:h. | Eb4:q C5:q Eb4:q | D4:h D4:q | F4:q D4:q mp D5:e D5:e"
+
+// Bars 17 to 24.
+priv const ROCKETS_TUNE: str =
+    "mf D5:q Eb5:q F5:q | F5:h Eb5:e D5:e | C5:q D5:q Eb5:q | Eb5:h f Eb5:q | D5:q. C5:e Bb4:q | A4:h G4:e. A4:s | Bb4:q D4:q E4:q | F4:h r:q"
+priv const ROCKETS_FLUTE: str =
+    "mf D6:q Eb6:q F6:q | F6:h Eb6:e D6:e | C6:q D6:q Eb6:q | Eb6:h f Eb6:q | D6:q. C6:e Bb5:q | A5:h G5:e. A5:s | Bb5:q D5:q E5:q | F5:h r:q"
+priv const ROCKETS_VIOLA: str =
+    "mp [F3 D4]:h. | [F3 D4]:h. | [A3 C4]:h. | [A3 C4]:h. | mf [F3 D4]:h. | [A3 Eb4]:h. | mf [G3 D4]:h [G3 Bb3]:q | [A3 C4]:h f [A3 Eb4]:q"
+priv const ROCKETS_CELLO: str =
+    "mp Bb2:h. | Bb2:h. | F2:h. | F2:h A2:q | mf Bb2:h. | F2:h C3:q | mf G2:h C3:q | F2:h f Eb3:q"
+priv const ROCKETS_BASS: str =
+    "p Bb1:q r:h | Bb1:q r:q F1:q | F1:q r:h | F1:q r:q A1:q | mp Bb1:q r:h | F1:q r:q C2:q | mf G1:q r:q C2:q | F1:q r:q F1:q"
+
+// Bars 25 to 32.
+priv const LAST_TRUMPET: str =
+    "f Bb4:q Bb4:q Bb4:e A4:e | G4:q G4:q G4:q | C5:q Eb5:e D5:e C5:e Bb4:e | Bb4:q A4:q mf F4:e. F4:s | f Bb4:q. C5:e D5:e Eb5:e | ff F5:h Bb4:e C5:e | D5:q. Eb5:e C5:q | Bb4:h."
+priv const LAST_VIOLIN: str =
+    "f Bb5:q Bb5:q Bb5:e A5:e | G5:q G5:q G5:q | C6:q Eb6:e D6:e C6:e Bb5:e | Bb5:q A5:q mf F5:e. F5:s | f Bb5:q. C6:e D6:e Eb6:e | ff F6:h Bb5:e C6:e | D6:q. Eb6:e C6:q | [D5 Bb5]:h."
+priv const LAST_VIOLA: str =
+    "f [Bb3 F4]:h. | [Bb3 Eb4]:h. | [C4 G4]:h. | [Bb3 F4]:q [C4 Eb4]:h | [Bb3 F4]:h. | ff [Bb3 F4]:h. | [Bb3 F4]:h [A3 Eb4]:q | [Bb3 F4]:h."
+priv const LAST_HORN: str =
+    "mf [D4 F4]:h. | [Bb3 Eb4]:h. | [C4 Eb4]:h. | [D4 F4]:q [C4 Eb4]:q [A3 Eb4]:q | f [D4 F4]:h. | ff [D4 F4]:h. | [D4 F4]:h [C4 Eb4]:q | [D4 F4]:h."
+priv const LAST_TROMBONE: str =
+    "mf [Bb2 F3]:h. | [Eb3 G3]:h. | [C3 G3]:h. | [F3 Bb3]:q [F3 A3]:h | f [Bb2 F3]:h. | ff [D3 Bb3]:h. | [F3 Bb3]:h [F3 A3]:q | [Bb2 F3 Bb3]:h."
+priv const LAST_CELLO: str =
+    "f Bb2:h D3:q | Eb3:h Bb2:q | C3:h G2:q | F2:h. | Bb2:h. | ff D3:h Bb2:q | F2:h. | [Bb2 F3]:h."
+priv const LAST_BASS: str =
+    "f Bb1:q r:q D2:q | Eb2:q r:q Bb1:q | C2:q r:q G1:q | F1:q F1:q F1:q | Bb1:q r:h | ff D2:q r:q Bb1:q | F1:q r:q F1:q | Bb1:h."
+priv const LAST_TIMPANI: str =
+    "f Bb2:q r:q F2:q | r:h Bb2:q | r:h. | F2:q F2:q F2:q | Bb2:q r:h | ff Bb2:q r:h | f F2:q r:q F2:q | ff Bb2:h."
+
+impl bloodsound.Composer for Anthem {
+    fn bind(mut p: bloodsound.PieceParams) -> Anthem fails { bloodsound.Error } {
+        Anthem {
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 80.0, min: 50.0, max: 120.0, help: "Quarter notes per minute" })?
+            hall: p.float(bloodsound.FloatParam { name: "hall", initial: 0.28, min: 0.0, max: 0.6, help: "Reverb level" })?
+        }
+    }
+
+    fn compose(c: Anthem) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 3u32)
+        form.pickup_beats = 1.0
+        for name in ["Dawn", "Stripes", "Rockets"] { let _ = form.push(name, 8u32) }
+        let _ = form.push("Banner", 9u32)
+        form.ramp((29u32, 1.0), (30u32, 1.0), c.bpm * 0.82)
+        form.hold(30u32, 1.0, 1.5)
+        form.ramp((31u32, 1.0), (32u32, 1.0), c.bpm * 0.62)
+        form.hold(32u32, 1.0, 1.0)
+        // The last bar only holds the echo of the hall.
+        form.ramp((33u32, 1.0), (33u32, 1.25), c.bpm * 1.4)
+
+        let violins = part(form, [(9, STRIPES_VIOLIN), (25, LAST_VIOLIN)], 1)?
+        let violas = part(form, [(1, "mp $VERSE_VIOLA"), (9, "mf $VERSE_VIOLA"), (17, ROCKETS_VIOLA), (25, LAST_VIOLA)], 2)?
+        let cellos = part(form, [(1, "mp $VERSE_CELLO"), (9, "mf $VERSE_CELLO"), (17, ROCKETS_CELLO), (25, LAST_CELLO)], 3)?
+        let basses = part(form, [(1, "mp $VERSE_BASS"), (9, "mf $VERSE_BASS"), (17, ROCKETS_BASS), (25, LAST_BASS)], 4)?
+        let flute = part(form, [(17, ROCKETS_FLUTE), (25, LAST_VIOLIN)], 5)?
+        let clarinet = part(form, [(9, STRIPES_CLARINET), (17, ROCKETS_TUNE), (25, LAST_TRUMPET)], 6)?
+        let horns = part(form, [(0, "f F4:e. D4:s"), (1, DAWN_HORN), (25, LAST_HORN)], 7)?
+        let trumpet = part(form, [(24, "r:h mf F4:q"), (25, LAST_TRUMPET)], 8)?
+        let trombones = part(form, [(25, LAST_TROMBONE)], 9)?
+        let roll = "F2:t F2:t F2:t F2:t F2:t F2:t F2:t F2:t"
+        let timpani = part(form, [(24, "pp $roll p $roll mf $roll"), (25, LAST_TIMPANI)], 10)?
+
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let band = Band { recorded: c.sound == "recorded", hall: c.hall.to_f32() }
+        band.seat(mut mix, "violins", violins, bloodsound.violins_map(), 1.0, -0.30)
+        band.seat(mut mix, "violas", violas, bloodsound.violas_map(), -3.0, 0.12)
+        band.seat(mut mix, "cellos", cellos, bloodsound.cellos_map(), -1.0, 0.28)
+        band.seat(mut mix, "basses", basses, bloodsound.double_bass_map(), 4.0, 0.35)
+        band.seat(mut mix, "flute", flute, bloodsound.flute_map(), -2.0, -0.10)
+        band.seat(mut mix, "clarinet", clarinet, bloodsound.clarinet_map(), -1.0, 0.08)
+        band.seat(mut mix, "horns", horns, bloodsound.horn_map(), -1.0, -0.20)
+        band.seat(mut mix, "trumpet", trumpet, bloodsound.trumpet_map(), -2.0, 0.10)
+        band.seat(mut mix, "trombones", trombones, bloodsound.trombone_map(), -5.0, 0.25)
+        band.seat(mut mix, "timpani", timpani, bloodsound.timpani_map(), 11.0, -0.08)
+        bloodsound.Piece { title: "The Star-Spangled Banner (orchestra)", form, mix, target: bloodsound.Target { lufs: -18.0 } }
+    }
+}
+
+priv struct Band { recorded: bool, hall: f32 }
+
+/// Places one section on the stage.
+priv fn Band.seat(b: Band, mut mix: bloodsound.Mix, name: str, part: bloodsound.Part, move map: bloodsound.SampleMap, gain_db: f32, pan: f32) {
+    let on = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: b.hall, reverb_s: 2.6 }, gain_db, pan, width: 0.8 }
+    if b.recorded { mix.play_recorded(name, part.notes.view_of(), move map, [], on) }
+    else { mix.play(name, part.notes.view_of(), bloodsound.Synth { patch: audio.AnalogPatch { amp_attack_ms: 30.0, ..bloodsound.patch_lead() } }, on) }
+}
+
+/// Writes every phrase at its bar, then loosens the players a little.
+priv fn part(form: bloodsound.Form, phrases: [(u32, str)], seed: u64) -> bloodsound.Part fails { bloodsound.Error } {
+    let p = bloodsound.Part.new()
+    p.gate = 1.0
+    for (bar, music) in phrases { p.write(form, bar, music)? }
+    p.humanize(9.0, 0.02, seed)
+    p
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Anthem>(std.os.args()) }
+}

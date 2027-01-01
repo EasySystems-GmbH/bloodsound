@@ -5,7 +5,7 @@ description: Compose, arrange, render and check music and sound effects in Blood
 
 # bloodsound
 
-Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 1 GB; ask the person before downloading).
+Run commands from the repository root. Run `./scripts/bloodsound setup` once, and `./scripts/bloodsound samples all` for the recorded instruments (about 1.4 GB; ask the person before downloading).
 
 ## From a request to a piece
 
@@ -50,6 +50,7 @@ Set ramps and holds **before** writing parts: notes take their time when written
 |---|---|
 | Grand piano, recorded | `mix.play_recorded("right", notes, grand_map(), pedal, options)` |
 | Double bass, recorded | `double_bass_map()`, C1 to A3, pedal `[]` |
+| Orchestra, recorded | `violins_map violas_map cellos_map flute_map clarinet_map trumpet_map horn_map trombone_map timpani_map`, pedal `[]`, `part.gate = 1.0` |
 | Jazz drums, recorded | `jazz_kit_map()` with a part written by `part.drum` |
 | Piano, modelled | `Piano { bright, hammer, sustain, pedal_ns }` |
 | Guitar, harp, bass strings | `PluckedString { damping, bright, pick_pos }` |

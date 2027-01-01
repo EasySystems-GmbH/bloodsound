@@ -1,0 +1,90 @@
+/// Orchestra sections and soloists (Versilian Studios VSCO 2 Community Edition, CC0). All of them hold
+/// a note as long as it is written. The pack names its octaves one below the sounding pitch.
+namespace bloodsound
+
+/// Recordings `<stem><note><ending>`, one zone per note. `endings` pairs each loudness with the highest
+/// velocity it answers.
+priv fn sustained_map(stem: str, notes: [str], endings: [(str, u8)], attack_s: f32, release_s: f32) -> SampleMap {
+    let roots: Vec<u8> = []
+    for n in notes { roots.push((parse_pitch(n) ?? 48u8) + 12u8) }
+    let zones: Vec<SampleZone> = []
+    for z in 0..notes.len {
+        let layers: Vec<SampleLayer> = []
+        for (ending, vel_hi) in endings { layers.push(SampleLayer { vel_hi, takes: ["$stem${notes[z]}$ending.wav"] }) }
+        zones.push(SampleZone {
+            key_lo: if z == 0 { 0u8 } else { (roots[z - 1] + roots[z]) / 2u8 + 1u8 }
+            key_hi: if z + 1 == notes.len { 127u8 } else { (roots[z] + roots[z + 1]) / 2u8 }
+            root: roots[z], layers
+        })
+    }
+    SampleMap { pack: "orchestra", zones, sustained: true, attack_s, release_s }
+}
+
+/// Violin section with vibrato, G3 to D6.
+pub fn violins_map() -> SampleMap {
+    sustained_map("Strings/Violin Section/susVib/VlnEns_susVib_", ["G2", "A2", "B2", "D3", "F#3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1", 40u8), ("_v2", 127u8)], 0.07, 0.28)
+}
+
+/// Viola section with vibrato, C3 to D6.
+pub fn violas_map() -> SampleMap {
+    sustained_map("Strings/Viola Section/susvib/ViolaEns_susvib_", ["C2", "D2", "E2", "G2", "B2", "D3", "F3", "A3", "C4", "E4", "G4", "B4", "D5"], [("_v1_1", 40u8), ("_v2_1", 127u8)], 0.08, 0.30)
+}
+
+/// Cello section with vibrato, C2 to F5.
+pub fn cellos_map() -> SampleMap {
+    sustained_map("Strings/Cello Section/susvib/susvib_", ["C1", "E1", "G1", "B1", "D2", "F2", "A2", "C3", "E3", "G3", "B3", "D4", "F4"], [("_v1_1", 40u8), ("_v3_1", 127u8)], 0.08, 0.30)
+}
+
+/// Trumpet, F3 to C6. Turns brassy from mf.
+pub fn trumpet_map() -> SampleMap {
+    sustained_map("Brass/Trumpet/sus/Sum_SHTrumpet_sus_", ["F2", "A2", "C3", "D#3", "G3", "A#3", "D4", "F4", "A4", "C5"], [("_v1_rr1", 72u8), ("_v3_rr1", 127u8)], 0.02, 0.16)
+}
+
+/// French horn, A#2 to C5.
+pub fn horn_map() -> SampleMap {
+    sustained_map("Brass/F Horn/sus/MOHorn_sus_", ["A#1", "D2", "F2", "A2", "C3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.22)
+}
+
+/// Tenor trombone, D#2 to F4.
+pub fn trombone_map() -> SampleMap {
+    sustained_map("Brass/Tenor Trombone/sus/tenortbn_sus_", ["D#1", "F1", "A#1", "D2", "F2", "C3", "D#3", "F3"], [("_v1_1", 40u8), ("_v2_1", 82u8), ("_v3_1", 127u8)], 0.03, 0.20)
+}
+
+/// Flute with vibrato, C4 to C7.
+pub fn flute_map() -> SampleMap {
+    sustained_map("Woodwinds/Flute/susvib/LDFlute_susvib_", ["C3", "E3", "A3", "C4", "E4", "A4", "C5", "E5", "A5", "C6"], [("_v1_1", 127u8)], 0.03, 0.16)
+}
+
+/// Clarinet, D3 to D6.
+pub fn clarinet_map() -> SampleMap {
+    sustained_map("Woodwinds/Clarinet/susLong/DCClar_susLong_", ["D2", "F2", "A#2", "D3", "F3", "A#3", "D4", "F4", "A#4", "D5"], [("_v1_rr1_sum", 45u8), ("_v2_rr1_sum", 82u8), ("_v3_rr1_sum", 127u8)], 0.03, 0.14)
+}
+
+/// Five timpani, best from F2 to A3. Write rolls as repeated thirty-seconds.
+pub fn timpani_map() -> SampleMap {
+    // The drums are not tuned to A440: nearest key, and the distance from it.
+    let drums: [(u8, f64); 5] = [(41u8, 0.43), (47u8, -0.25), (49u8, 0.48), (52u8, 0.43), (55u8, -0.40)]
+    let zones: Vec<SampleZone> = []
+    for z in 0..drums.len() {
+        let (root, tuned) = drums[z]
+        let layers: Vec<SampleLayer> = []
+        for (mark, vel_hi) in [("v1", 40u8), ("v3", 92u8), ("v4", 127u8)] {
+            // The lowest drum was not struck at full force.
+            let hit = if z == 0 && mark == "v4" { "v3" } else { mark }
+            let stem = "Percussion/Timpani/Timpani${z + 1}_Hit_${hit}_rr"
+            layers.push(SampleLayer { vel_hi, takes: ["${stem}1_Sum.wav", "${stem}2_Sum.wav"] })
+        }
+        let key_lo = if z == 0 { 0u8 } else { let (below, _) = drums[z - 1]; (below + root) / 2u8 + 1u8 }
+        let key_hi = if z + 1 == drums.len() { 127u8 } else { let (above, _) = drums[z + 1]; (root + above) / 2u8 }
+        zones.push(SampleZone { key_lo, key_hi, root, layers, tuned })
+    }
+    SampleMap { pack: "orchestra", zones, release_s: 1.2 }
+}
+
+test "orchestra: written pitch finds the recording that sounds it" {
+    let note = Note { at_ns: 0, dur_ns: 500_000_000, midi: 60.0, vel: 0.62 }
+    let .Some(horn) = horn_map().uses([note], [])[0].clone() else { assert false; return }
+    assert horn.file == "Brass/F Horn/sus/MOHorn_sus_C3_v2_1.wav" && horn.step == 1.0
+    let .Some(drum) = timpani_map().uses([Note { midi: 47.0, ..note }], [])[0].clone() else { assert false; return }
+    assert drum.file == "Percussion/Timpani/Timpani2_Hit_v3_rr1_Sum.wav" && drum.step > 1.0
+}

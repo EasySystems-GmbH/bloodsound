@@ -38,6 +38,8 @@ A piece implements `Composer`. `bind` declares its controls, so `--params` answe
 
 Recorded instruments work in two steps, because a piece may not touch files. `Mix.play_recorded` orders a bus with a `SampleMap`: which recording answers which key and velocity. The host then reads just the recordings those notes need, decodes them (`decode_flac` is in core) and fills the bus. Takes alternate on repeated notes, each starts at its measured onset, and keys between two recordings are resampled by at most a few semitones.
 
+Bowed and blown instruments set `SampleMap.sustained`. Their recordings differ by 20 dB or more between layers, so each is measured and brought to one level, and velocity alone sets the loudness. A note starts where the tone has reached half its level, because soft bows swell for seconds, and loops with a crossfade when it is longer than the recording. There is no true legato: notes overlap by their release.
+
 The modelled piano is additive: up to 72 stretched partials per key on one to three detuned strings, which beat, fall quickly and then sing. Felt hardness sets the spectrum from velocity. One fixed soundboard response shapes every key differently in each ear, and the case adds a thump. The drum kit uses falling sine modes for heads, clusters of inharmonic modes for cymbals and shaped noise for sticks and wires. Strings, choir, mallets, the electronic drum rack and the synthesizer come from `pkg/audio`.
 
 ## What is not modelled

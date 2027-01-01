@@ -29,8 +29,7 @@ priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sam
     let clips: Vec<Clip> = []
     for i in 0..files.len() {
         let buf = read_recording("$home/assets/instruments/${map.pack}/${files[i]}", map.pack, frames[i])?
-        let onset = sound_onset(buf)
-        clips.push(Clip { file: files[i].clone(), audio: move buf, onset })
+        clips.push(Clip.prepare(files[i], move buf, map.sustained))
     }
     Sampler { map: move map, clips, pedal_ns: pedal_ns.to_vec() }
 }
@@ -38,7 +37,9 @@ priv fn load_sampler(move map: SampleMap, notes: [Note], pedal_ns: [u64]) -> Sam
 priv fn read_recording(path: str, pack: str, frames: u64) -> audio.Buffer needs { std.sys.Fs } fails { Error } {
     if !path.ends_with(".flac") {
         if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { fail not_installed(pack) }
-        return read_audio(path)?
+        let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail err(ErrorKind.Io, "cannot read '$path'") }
+        // Kept at its own rate: the sampler resamples once, together with the pitch.
+        return try { audio.decode_wav(bytes.view_of())? } catch { audio.Error { .. } => fail err(ErrorKind.Audio, "cannot decode '$path'") }
     }
     let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => fail not_installed(pack) }
     let buf = decode_flac(bytes.view_of(), frames)?

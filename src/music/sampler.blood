@@ -17,6 +17,8 @@ pub struct SampleZone {
     /// Quietest first.
     pub layers: Vec<SampleLayer>
     pub gain_db: f32 = 0.0
+    /// How far the recording sits above `root`, in semitones.
+    pub tuned: f64 = 0.0
 }
 
 pub struct SampleMap {
@@ -27,6 +29,11 @@ pub struct SampleMap {
     pub release_s: f32 = 0.3
     /// Drums: ignore note lengths and pitch.
     pub one_shot: bool = false
+    /// Bowed and blown instruments: even out the recordings, let velocity set the level, start in the
+    /// sounding part of the tone and loop it for notes longer than the recording.
+    pub sustained: bool = false
+    /// Fade-in of a sustained note.
+    pub attack_s: f32 = 0.03
     /// Keys that silence each other, such as the strokes of a hi-hat.
     pub choke: Vec<u8> = []
 }
@@ -37,6 +44,8 @@ pub struct Clip {
     pub audio: audio.Buffer
     /// Where the sound starts, past the recorded silence.
     pub onset: u64
+    /// RMS of a sustained tone; `1` leaves the recording as it is.
+    pub level: f32 = 1.0
 }
 
 pub struct Sampler {
@@ -126,6 +135,8 @@ pub struct SampleUse {
     /// Output frames from the strike to the release, and to silence.
     pub held: u64
     pub sounding: u64
+    /// How often this key was played before.
+    pub turn: u64
 }
 
 priv const WHOLE_CLIP: u64 = 48_000 * 60
@@ -150,8 +161,8 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
                 let fade = if m.one_shot { 480u64 } else { (m.release_s.to_f64() * audio.SR_F64).to_u64() }
                 found = Option.Some(SampleUse {
                     file: l.takes[turn % l.takes.len()].clone()
-                    step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64()) / 12.0) }
-                    gain: audio.db_to_lin(z.gain_db), held, sounding: held + fade
+                    step: if m.one_shot { 1.0 } else { std.f64.exp2((n.midi.to_f64() - z.root.to_f64() - z.tuned) / 12.0) }
+                    gain: audio.db_to_lin(z.gain_db + (if m.sustained { velocity_db(n.vel) } else { 0.0 })), held, sounding: held + fade, turn
                 })
                 break
             }
@@ -161,6 +172,11 @@ pub fn SampleMap.uses(m: SampleMap, notes: [Note], pedal_ns: [u64]) -> Vec<Optio
     }
     out
 }
+
+/// Level of a sustained tone: 22 dB between the softest and the loudest, mf at the reference level.
+priv fn velocity_db(vel: f32) -> f32 { SUSTAIN_DB + (vel - 0.62) * 22.0 }
+
+priv const SUSTAIN_DB: f32 = -24.0
 
 priv fn choke_after(m: SampleMap, notes: [Note], n: Note, key: u8) -> u64 {
     if !has_key(m.choke.view_of(), key) { return WHOLE_CLIP }
@@ -188,6 +204,26 @@ pub fn sound_onset(b: audio.Buffer) -> u64 {
     0
 }
 
+priv fn span_rms(b: audio.Buffer, from: u64, count: u64) -> f32 {
+    let sum: f64 = 0.0
+    let end = std.num.min((from + count) * 2, b.samples.len())
+    for i in std.num.min(from * 2, end)..end { sum += b.samples[i].to_f64() * b.samples[i].to_f64() }
+    std.f64.sqrt(sum / std.num.max(count * 2, 1).to_f64()).to_f32()
+}
+
+/// Prepares one recording for a map: finds its onset and, for sustained tones, its level.
+pub fn Clip.prepare(file: str, move buf: audio.Buffer, sustained: bool) -> Clip {
+    let onset = sound_onset(buf)
+    if !sustained { return Clip { file: file.clone(), audio: move buf, onset } }
+    let second = buf.sample_rate.to_u64()
+    let level = std.num.max(span_rms(buf, onset + second / 5, std.num.min(second * 2, buf.frames() / 2)), 1.0e-5)
+    // Soft bows take seconds to swell, so start where the tone has reached half its level.
+    let hop = second / 100
+    let at = onset
+    while at + hop < onset + second && span_rms(buf, at, hop * 2) < level * 0.5 { at += hop }
+    Clip { file: file.clone(), audio: move buf, onset: at, level }
+}
+
 /// Declares the shared `sound` control: `recorded` needs the sample packs, `modelled` does not.
 pub fn sound_param(mut p: PieceParams) -> str fails { Error } {
     p.choice(ChoiceParam { name: "sound", initial: "recorded", choices: ["recorded", "modelled"], help: "Recorded instruments, or the built-in models" })?
@@ -200,7 +236,11 @@ impl Instrument for Sampler {
         let uses = i.map.uses(notes, i.pedal_ns.view_of())
         for k in 0..notes.len {
             if uses[k] is .Some(u) {
-                for c in i.clips { if c.file == u.file { lay(mut out, c, u, audio.ns_to_frame(notes[k].at_ns, audio.SR)); break } }
+                for c in i.clips { if c.file == u.file { 
+                    let start = audio.ns_to_frame(notes[k].at_ns, audio.SR)
+                    if i.map.sustained { sing(mut out, c, u, start, i.map.attack_s) } else { lay(mut out, c, u, start) }
+                    break
+                } }
             }
         }
         out
@@ -210,13 +250,14 @@ impl Instrument for Sampler {
 priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
     let frames = c.audio.frames()
     let fade = (u.sounding - u.held).to_f64()
-    let direct = (u.step - 1.0).abs() < 1.0e-9
+    let step = u.step * c.audio.sample_rate.to_f64() / audio.SR_F64
+    let direct = (step - 1.0).abs() < 1.0e-9
     for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
-        let at = c.onset.to_f64() + t.to_f64() * u.step
+        let at = c.onset.to_f64() + t.to_f64() * step
         let here = at.to_u64()
         if here + 1 >= frames { break }
         let (l, r) = if direct { (c.audio.samples[here * 2], c.audio.samples[here * 2 + 1]) }
-            else { audio.sinc_stereo_bandlimited(c.audio.samples.view_of(), frames, at, u.step) }
+            else { audio.sinc_stereo_bandlimited(c.audio.samples.view_of(), frames, at, step) }
         let gain = u.gain * std.num.min(t.to_f32() / 32.0, 1.0)
         if t > u.held {
             // The damper: 60 dB over the fade, and exactly silent at its end.
@@ -226,6 +267,61 @@ priv fn lay(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64) {
         out.samples[(start + t) * 2] += l * gain
         out.samples[(start + t) * 2 + 1] += r * gain
     }
+}
+
+/// A sustained note: raised-cosine start and end, and a crossfaded loop inside the steady tone.
+priv fn sing(mut out: audio.Buffer, c: Clip, u: SampleUse, start: u64, attack_s: f32) {
+    let frames = c.audio.frames()
+    let rate = c.audio.sample_rate.to_f64()
+    let step = u.step * rate / audio.SR_F64
+    let src = c.audio.samples.view_of()
+    let room = frames.to_f64() - c.onset.to_f64()
+    let loop_end = c.onset.to_f64() + room * 0.72
+    let blend = std.num.min(rate * 0.35, room * 0.15)
+    let period = room * 0.45 - blend
+    if period < 64.0 { return }
+    // Repeated notes enter at different points, so they never sound copied.
+    let first = c.onset.to_f64() + (u.turn % 3).to_f64() * std.num.min(rate * 0.11, room * 0.02)
+    let attack = std.num.max(attack_s * audio.SR_F32, 1.0)
+    let fade = std.num.max(u.sounding - u.held, 1).to_f32()
+    let gain = u.gain / c.level
+    for t in 0..std.num.min(u.sounding, out.frames() - std.num.min(start, out.frames())) {
+        let at = first + t.to_f64() * step
+        while at >= loop_end { at -= period }
+        let (l, r) = audio.sinc_stereo_bandlimited(src, frames, at, step)
+        if at > loop_end - blend {
+            let (l2, r2) = audio.sinc_stereo_bandlimited(src, frames, at - period, step)
+            let x = ((at - loop_end + blend) / blend * std.f64.PI * 0.5).to_f32()
+            l = l * std.f32.cos(x) + l2 * std.f32.sin(x)
+            r = r * std.f32.cos(x) + r2 * std.f32.sin(x)
+        }
+        let g = gain * ease(t.to_f32() / attack)
+        if t > u.held { g *= 1.0 - ease((t - u.held).to_f32() / fade) }
+        out.samples[(start + t) * 2] += l * g
+        out.samples[(start + t) * 2 + 1] += r * g
+    }
+}
+
+priv fn ease(x: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(std.num.clamp(x, 0.0, 1.0) * std.f32.PI) }
+
+test "sampler: a sustained note outlasts its recording at an even level" {
+    let tone = audio.Buffer.silent(44_100u32, 88_200)
+    for i in 0..88_200 {
+        let x = 0.1 * std.f64.sin(i.to_f64() * 440.0 * 2.0 * std.f64.PI / 44_100.0).to_f32()
+        tone.samples[i * 2] = x
+        tone.samples[i * 2 + 1] = x
+    }
+    let map = SampleMap {
+        pack: "test", sustained: true
+        zones: [SampleZone { key_lo: 0u8, key_hi: 127u8, root: 69u8, layers: [SampleLayer { vel_hi: 127u8, takes: ["a"] }] }]
+    }
+    let s = Sampler { map, clips: [Clip.prepare("a", move tone, true)] }
+    let out = s.play([Note { at_ns: 0, dur_ns: 5_000_000_000, midi: 69.0, vel: 0.62 }], 6_000_000_000, 1)
+    for from in [24_000u64, 120_000, 220_000] {
+        let db = 20.0 * std.f32.log10(span_rms(out, from, 9_600))
+        assert db > -27.5 && db < -20.5
+    }
+    assert span_rms(out, 264_000, 9_600) < 0.00001
 }
 
 test "sampler: layers, takes, pitch and hat chokes resolve" {

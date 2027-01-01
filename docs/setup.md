@@ -17,7 +17,8 @@ This downloads the Blood release pinned in `scripts/BLOOD_SHA`, checks its SHA-2
 ```sh
 ./scripts/bloodsound samples                # list packs and sizes
 ./scripts/bloodsound samples salamander     # grand piano, 715 MB
-./scripts/bloodsound samples all            # piano, drums and bass, about 1 GB
+./scripts/bloodsound samples orchestra      # strings, brass, woodwinds and timpani, 410 MB
+./scripts/bloodsound samples all            # everything, about 1.4 GB
 ```
 
 Each pack is a pinned Git commit, so Git checks every file. They go to `assets/instruments/`, which Git ignores; delete a folder there to free the space. Installing needs up to twice the size of a pack for a moment. Licenses are in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

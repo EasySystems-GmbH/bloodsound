@@ -1,0 +1,77 @@
+/// Sound logo for EasyMedia. The name holds its own tune: the note letters in EAsy mEDiA are
+/// E A E D A, one note for each of the five syllables. Every sound here is free to use without credit.
+namespace bloodsound.easymedia_jingle
+
+priv struct Jingle { style: str, sound: str, bpm: f64 }
+
+// Ea-sy Me-di-a. The last note lands on the name.
+priv const MOTIF: str = "mp E4:e A4:q. mp E5:e D5:q. | ff [A4 A5]:w | r:w"
+
+impl bloodsound.Composer for Jingle {
+    fn bind(mut p: bloodsound.PieceParams) -> Jingle fails { bloodsound.Error } {
+        Jingle {
+            style: p.choice(bloodsound.ChoiceParam { name: "style", initial: "lounge", choices: ["lounge", "modern"], help: "Acoustic trio, or synthesizers" })?
+            sound: bloodsound.sound_param(mut p)?
+            bpm: p.float(bloodsound.FloatParam { name: "bpm", initial: 104.0, min: 80.0, max: 140.0, help: "Quarter notes per minute" })?
+        }
+    }
+
+    fn compose(c: Jingle) -> bloodsound.Piece fails { bloodsound.Error } {
+        let form = bloodsound.Form.meter(c.bpm, 4u32)
+        let name = form.push("Name", 1u32)
+        let logo = form.push("Logo", 1u32)
+        let _ = form.push("Ring out", 1u32)
+
+        let tune = bloodsound.Part.new()
+        tune.write(form, 1, MOTIF)?
+        let sparkle = bloodsound.Part.new()
+        sparkle.write(form, 2, "mf r:e E5:s A5:s B5:s C#6:s E6:e r:h | r:w")?
+        let chords = bloodsound.Part.new()
+        chords.write(form, 1, "p [F#3 A3 C#4]:h mp [G#3 B3 D4]:h | f [A3 C#4 E4 B4]:w | r:w")?
+        let bass = bloodsound.Part.new()
+        bass.write(form, 1, "mp D2:q. D2:e E2:q. G#1:e | f A1:w | r:w")?
+
+        let mix = bloodsound.Mix.new(form.duration_ns())
+        let room = bloodsound.Fx { reverb_mix: 0.20, reverb_s: 2.0 }
+        let air = bloodsound.Fx { high_pass_hz: .Some(180.0), reverb_mix: 0.35, reverb_s: 2.4 }
+        let bell = bloodsound.Mallet { bright: 0.45 }
+        if c.style == "lounge" {
+            tune.humanize(5.0, 0.02, 3)
+            mix.play("tune", tune.notes.view_of(), bloodsound.PluckedString { damping: 0.18, bright: 0.45 }, bloodsound.BusOptions { fx: room, gain_db: 0.0 })
+            mix.play("bell", tune.notes.view_of(), bell, bloodsound.BusOptions { fx: air, gain_db: -7.0 })
+            mix.play("pad", chords.notes.view_of(), bloodsound.Synth { patch: audio.AnalogPatch { amp_attack_ms: 120.0, lpf_cutoff_hz: 700.0, ..bloodsound.patch_pad() } }, bloodsound.BusOptions { fx: air, gain_db: -6.0 })
+            let kit = bloodsound.Part.new()
+            kit.drum(form, name, bloodsound.Drum.Ride, "o...o.o.o...o.o.")?
+            kit.drum(form, name, bloodsound.Drum.Kick, "o.........o.....")?
+            kit.drum(form, name, bloodsound.Drum.Rim, "....o.......o...")?
+            kit.drum(form, logo, bloodsound.Drum.Kick, "x...............")?
+            kit.drum(form, logo, bloodsound.Drum.Crash, "x...............")?
+            kit.drum(form, logo, bloodsound.Drum.Ride, "x...............")?
+            let on_bass = bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.05 }, gain_db: 0.0 }
+            if c.sound == "recorded" {
+                mix.play_recorded("bass", bass.notes.view_of(), bloodsound.double_bass_map(), [], on_bass)
+                mix.play_recorded("drums", kit.notes.view_of(), bloodsound.jazz_kit_map(), [], bloodsound.BusOptions { fx: room, gain_db: 13.0 })
+            } else {
+                mix.play("bass", bass.notes.view_of(), bloodsound.PluckedString { damping: 0.42, bright: 0.30, pick_pos: 0.40 }, on_bass)
+                mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { fx: room, gain_db: -4.0 })
+            }
+        } else {
+            let echo = bloodsound.Fx { high_pass_hz: .Some(200.0), delay_ms: 45_000.0 / c.bpm.to_f32(), delay_mix: 0.20, reverb_mix: 0.28, reverb_s: 2.2 }
+            mix.play("tune", tune.notes.view_of(), bloodsound.Synth { patch: audio.AnalogPatch { amp_decay_ms: 700.0, lpf_cutoff_hz: 900.0, ..bloodsound.patch_pluck() } }, bloodsound.BusOptions { fx: echo, gain_db: 5.0 })
+            mix.play("bell", tune.notes.view_of(), bell, bloodsound.BusOptions { fx: air, gain_db: -5.0 })
+            mix.play("pad", chords.notes.view_of(), bloodsound.Synth { patch: audio.AnalogPatch { amp_attack_ms: 60.0, amp_release_ms: 1200.0, lpf_cutoff_hz: 2200.0, ..bloodsound.patch_supersaw() } }, bloodsound.BusOptions { fx: air, gain_db: -8.0 })
+            mix.play("bass", bass.notes.view_of(), bloodsound.Synth { patch: bloodsound.patch_bass() }, bloodsound.BusOptions { gain_db: -4.0 })
+            let kit = bloodsound.Part.new()
+            kit.drum(form, name, bloodsound.Drum.Kick, "x.....x.x.......")?
+            kit.drum(form, name, bloodsound.Drum.ClosedHat, "..o...o...o.o.oo")?
+            kit.drum(form, logo, bloodsound.Drum.Kick, "x...............")?
+            mix.play("drums", kit.notes.view_of(), bloodsound.DrumKit {}, bloodsound.BusOptions { fx: bloodsound.Fx { reverb_mix: 0.08 }, gain_db: -6.0 })
+        }
+        mix.play("sparkle", sparkle.notes.view_of(), bell, bloodsound.BusOptions { fx: air, gain_db: -10.0, pan: 0.2 })
+        bloodsound.Piece { title: "EasyMedia Jingle", form, mix, target: bloodsound.Target { lufs: -16.0 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodsound.StudioHost } { bloodsound.run<Jingle>(std.os.args()) }
+}

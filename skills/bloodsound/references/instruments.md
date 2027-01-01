@@ -24,3 +24,9 @@ Useful parts in `pkg/audio`: `CytomicSvf` (filters), `AnalogPolySynth`, `Househo
 Write a `SampleMap` beside the ones in [sampler.blood](../../../src/music/sampler.blood). Zones cover key ranges and name the recorded key (`root`). Layers run from quiet to loud, and each lists its takes. Set `one_shot` for drums and `choke` for keys that stop each other. Files may be FLAC at 48 kHz or WAV.
 
 Check the octave: recordings label C4 as 60 here, but some packs call it C3. Play one note, then read its pitch in `picture`.
+
+For instruments that hold a tone, set `sustained`, `attack_s` and `release_s`, as in [orchestra.blood](../../../src/music/orchestra.blood).
+
+## Credit
+
+Music made with `grand_map()` needs a credit for the Salamander Grand Piano (CC BY 3.0). For a jingle or an advertisement, use the other packs, which are CC0, or computed instruments.
